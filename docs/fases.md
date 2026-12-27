@@ -80,4 +80,8 @@ Leia o CLAUDE.md e a pasta docs. Execute a fase 4 de docs/fases.md. Faça uma re
 
 ## Fase 6: Oracle
 
-Comece por uma decisão, não por código: leia "Oracle" em `docs/arquitetura.md`. A comparação está pronta, e falta o dono escolher.
+- Driver próprio, sem dependência nova; os motivos estão em "Oracle", em `docs/arquitetura.md`
+- Oracle 11.2 em diante, com o mesmo fluxo de confirmação
+- Release `oracle-v1.0.0`
+
+**Pronto quando:** os testes provam que nada é gravado sem confirmação e o dono usa o `.exe` em um Windows real.

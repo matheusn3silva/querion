@@ -3,7 +3,8 @@
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Este script só roda no GitHub Actions.' }
 
-$porta = 54321
+# Abaixo de 49152: dali para cima, o Windows reserva faixas ao acaso.
+$porta = 15433
 $pasta = Join-Path $env:RUNNER_TEMP 'postgres'
 $dados = Join-Path $pasta 'dados'
 $registro = Join-Path $pasta 'registro.txt'

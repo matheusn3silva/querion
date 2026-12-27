@@ -1,20 +1,15 @@
-// As anotações de nulo das classes base mudam entre o .NET Framework e o .NET moderno.
-#pragma warning disable CS8764, CS8765
-
 using System;
-using System.Collections;
-using System.Data;
-using System.Data.Common;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Querion.Core.Drivers;
 using Querion.Core.Execution;
 
 namespace Querion.Postgres.Protocol;
 
 /// <summary>Lê a resposta de um comando do usuário, linha a linha, conforme ela chega.</summary>
-internal sealed class PgDataReader : DbDataReader, ICutsValues
+internal sealed class PgDataReader : DriverReader
 {
     /// <summary>Código do servidor para um comando cancelado a pedido.</summary>
     private const string Cancelled = "57014";
@@ -23,7 +18,6 @@ internal sealed class PgDataReader : DbDataReader, ICutsValues
     private readonly string sql;
     private CancellationTokenRegistration registration;
     private Column[] columns = [];
-    private object?[] row = [];
 
     /// <summary>Respostas que ainda são dos comandos de proteção, antes da do usuário. Depois dela, fica negativo.</summary>
     private int skipped;
@@ -31,6 +25,7 @@ internal sealed class PgDataReader : DbDataReader, ICutsValues
     private int recordsAffected = -1;
     private PgException? failure;
     private bool isFinished;
+    private bool hasCutValue;
     private volatile bool wasStopped;
 
     private PgDataReader(PgSession session, string sql)
@@ -39,21 +34,13 @@ internal sealed class PgDataReader : DbDataReader, ICutsValues
         this.sql = sql;
     }
 
-    public bool HasCutValue { get; private set; }
+    public override bool HasCutValue => hasCutValue;
 
     public override int FieldCount => columns.Length;
 
     public override int RecordsAffected => recordsAffected;
 
     public override bool IsClosed => isFinished;
-
-    public override bool HasRows => throw new NotSupportedException();
-
-    public override int Depth => 0;
-
-    public override object this[int ordinal] => GetValue(ordinal);
-
-    public override object this[string name] => throw new NotSupportedException();
 
     public static async Task<PgDataReader> ExecuteAsync(PgSession session, string sql, CancellationToken token)
     {
@@ -66,8 +53,7 @@ internal sealed class PgDataReader : DbDataReader, ICutsValues
         return reader;
     }
 
-    /// <summary>Quem lê já tem o bastante: o servidor pode parar, e isso não é um erro.</summary>
-    public void Stop()
+    public override void Stop()
     {
         if (isFinished) return;
         wasStopped = true;
@@ -76,76 +62,9 @@ internal sealed class PgDataReader : DbDataReader, ICutsValues
 
     public override Task<bool> ReadAsync(CancellationToken cancellationToken) => AdvanceAsync();
 
-    /// <summary>Cada comando tem um resultado só. Isto lê até o fim, para um erro atrasado aparecer.</summary>
-    public override async Task<bool> NextResultAsync(CancellationToken cancellationToken)
-    {
-        while (await AdvanceAsync().ConfigureAwait(false))
-        {
-        }
-
-        return false;
-    }
-
-    public override bool Read() => ReadAsync(CancellationToken.None).GetAwaiter().GetResult();
-
-    public override bool NextResult() => NextResultAsync(CancellationToken.None).GetAwaiter().GetResult();
-
-    public override void Close()
-    {
-        if (!isFinished) NextResult();
-    }
-
-    public override object GetValue(int ordinal) => row[ordinal] ?? DBNull.Value;
-
-    public override bool IsDBNull(int ordinal) => row[ordinal] is null;
-
-    public override string GetString(int ordinal) => (string)GetValue(ordinal);
-
     public override string GetName(int ordinal) => columns[ordinal].Name;
 
     public override string GetDataTypeName(int ordinal) => PgValues.NameOf(columns[ordinal].Type);
-
-    public override Type GetFieldType(int ordinal) => typeof(object);
-
-    public override int GetValues(object[] values) => throw new NotSupportedException();
-
-    public override int GetOrdinal(string name) => throw new NotSupportedException();
-
-    public override IEnumerator GetEnumerator() => throw new NotSupportedException();
-
-    public override DataTable GetSchemaTable() => throw new NotSupportedException();
-
-    public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
-
-    public override byte GetByte(int ordinal) => throw new NotSupportedException();
-
-    public override long GetBytes(int ordinal, long dataOffset, byte[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
-
-    public override char GetChar(int ordinal) => throw new NotSupportedException();
-
-    public override long GetChars(int ordinal, long dataOffset, char[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
-
-    public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
-
-    public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
-
-    public override double GetDouble(int ordinal) => throw new NotSupportedException();
-
-    public override float GetFloat(int ordinal) => throw new NotSupportedException();
-
-    public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
-
-    public override short GetInt16(int ordinal) => throw new NotSupportedException();
-
-    public override int GetInt32(int ordinal) => throw new NotSupportedException();
-
-    public override long GetInt64(int ordinal) => throw new NotSupportedException();
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) Close();
-        base.Dispose(disposing);
-    }
 
     /// <summary>Lê até a próxima linha, ou até a descrição das colunas na primeira vez.</summary>
     /// <returns>Falso quando a resposta terminou.</returns>
@@ -258,7 +177,7 @@ internal sealed class PgDataReader : DbDataReader, ICutsValues
                 var usable = piece.Length;
                 if (size > maximum)
                 {
-                    HasCutValue = true;
+                    hasCutValue = true;
                     usable = PgValues.WholeCharacters(piece);
                     await session.Stream.SkipAsync(size - maximum).ConfigureAwait(false);
                 }
@@ -267,7 +186,7 @@ internal sealed class PgDataReader : DbDataReader, ICutsValues
             }
         }
 
-        row = values;
+        Row = values;
     }
 
     private void CheckCount(int count)

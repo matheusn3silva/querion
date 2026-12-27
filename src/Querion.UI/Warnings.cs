@@ -15,15 +15,16 @@ internal static class Warnings
     /// <param name="database">Banco da aba. O script pode usar outro.</param>
     /// <param name="connection">Nome da conexão, para não confundir um cliente com outro.</param>
     /// <returns>Verdadeiro se o usuário quer executar mesmo assim.</returns>
-    public static bool AskToRun(IWin32Window owner, ScriptPlan plan, string database, string connection)
+    /// <param name="placeName">"banco" ou "esquema".</param>
+    public static bool AskToRun(IWin32Window owner, ScriptPlan plan, string database, string connection, string placeName)
     {
-        using var dialog = CreateForRun(plan, database, connection);
+        using var dialog = CreateForRun(plan, database, connection, placeName);
         return dialog.ShowDialog(owner) == DialogResult.Yes;
     }
 
-    public static WarningDialog CreateForRun(ScriptPlan plan, string database, string connection)
+    public static WarningDialog CreateForRun(ScriptPlan plan, string database, string connection, string placeName)
     {
-        var place = $"{(plan.HasManyDatabases ? "nos bancos" : "no banco")} {plan.DescribeDatabases(database)} ({connection})";
+        var place = $"{(plan.HasManyDatabases ? $"nos {placeName}s" : $"no {placeName}")} {plan.DescribeDatabases(database)} ({connection})";
         var titles = new List<string>();
         var body = new List<string>();
         if (plan.WithoutWhere.Count > 0) DescribeWithoutWhere(plan.WithoutWhere, place, titles, body);

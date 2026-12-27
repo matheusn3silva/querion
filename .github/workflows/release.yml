@@ -1,10 +1,10 @@
 name: Release
 
-# Uma tag sqlserver-vX.Y.Z ou postgres-vX.Y.Z publica a versão daquele programa.
+# Uma tag sqlserver-vX.Y.Z, postgres-vX.Y.Z ou oracle-vX.Y.Z publica a versão daquele programa.
 # Nos outros casos é um ensaio: faz tudo, menos publicar.
 on:
   push:
-    tags: ['sqlserver-v*', 'postgres-v*']
+    tags: ['sqlserver-v*', 'postgres-v*', 'oracle-v*']
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -33,15 +33,16 @@ jobs:
         run: |
           # O ensaio monta o programa mais novo.
           tag="$GITHUB_REF_NAME"
-          if [ "$GITHUB_REF_TYPE" != tag ]; then tag=postgres-v0.0.0; fi
-          if ! [[ "$tag" =~ ^(sqlserver|postgres)-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::Tag fora do formato sqlserver-vX.Y.Z ou postgres-vX.Y.Z: $tag"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then tag=oracle-v0.0.0; fi
+          if ! [[ "$tag" =~ ^(sqlserver|postgres|oracle)-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag fora do formato sqlserver-vX.Y.Z, postgres-vX.Y.Z ou oracle-vX.Y.Z: $tag"
             exit 1
           fi
           versao="${BASH_REMATCH[2]}"
           case "${BASH_REMATCH[1]}" in
             sqlserver) produto='SQL Server'; arquivo=Querion-SqlServer.exe ;;
             postgres) produto=PostgreSQL; arquivo=Querion-PostgreSQL.exe ;;
+            oracle) produto=Oracle; arquivo=Querion-Oracle.exe ;;
           esac
           {
             echo "versao=$versao"

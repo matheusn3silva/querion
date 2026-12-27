@@ -19,4 +19,13 @@ internal sealed class DatabaseProduct(
 
     /// <summary>Exemplo que aparece no campo do servidor vazio.</summary>
     public string ServerHint { get; } = serverHint;
+
+    /// <summary>Nome do campo ao lado do servidor.</summary>
+    public string DatabaseField { get; set; } = "Banco (opcional)";
+
+    /// <summary>Exemplo que aparece nesse campo vazio.</summary>
+    public string DatabaseHint { get; set; } = "";
+
+    /// <summary>Onde os comandos procuram as tabelas, e que o usuário troca na tela de consulta.</summary>
+    public string PlaceName { get; set; } = "banco";
 }

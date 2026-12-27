@@ -1,11 +1,12 @@
 ﻿# Mede o .exe real: tempo para abrir e memória parado.
 # Com -Servidor, também conecta, consulta e mede de novo. Sem -Usuario, entra com a conta do Windows. A senha vem da
-# variável QUERION_POSTGRES_SENHA, para não ficar na linha de comando.
+# variável de ambiente indicada em -VariavelSenha, para não ficar na linha de comando.
 # Uso: ./scripts/medir.ps1 -Exe src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe
 param(
     [Parameter(Mandatory)][string]$Exe,
     [string]$Servidor,
     [string]$Usuario,
+    [string]$VariavelSenha = 'QUERION_POSTGRES_SENHA',
     [string]$Consulta = 'SELECT TOP 1000 * FROM sys.all_columns',
     [string]$Captura = '13-exe-real',
     [int]$Repeticoes = 5
@@ -119,7 +120,7 @@ try {
             # Sem a escolha do login, os campos vazios são servidor, banco, usuário e senha, nesta ordem.
             $campos = @([Querion.Janela]::Controles($janela) | Where-Object { $_.Key -eq 'EDIT|' } | ForEach-Object { $_.Value })
             [void][Querion.Janela]::SendMessage($campos[2], $definirTexto, $nulo, $Usuario)
-            [void][Querion.Janela]::SendMessage($campos[3], $definirTexto, $nulo, $env:QUERION_POSTGRES_SENHA)
+            [void][Querion.Janela]::SendMessage($campos[3], $definirTexto, $nulo, [Environment]::GetEnvironmentVariable($VariavelSenha))
         }
         [void][Querion.Janela]::SendMessage((Wait-Controle $janela 'EDIT|'), $definirTexto, $nulo, $Servidor)
         [void][Querion.Janela]::PostMessage((Wait-Controle $janela 'BUTTON|Conectar'), $clicar, $nulo, $nulo)

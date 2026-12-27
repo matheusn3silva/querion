@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Querion.Core.Drivers;
 using Querion.Postgres.Protocol;
 using Querion.Tests.Screens;
 
@@ -19,12 +20,12 @@ public sealed class PostgresScreenTests
     private static readonly float[] Zooms = [1F, 1.5F];
 
     [TestCleanup]
-    public void Volta_ao_normal() => PgSocket.TrustsThisComputer = true;
+    public void Volta_ao_normal() => Network.TrustsThisComputer = true;
 
     [TestMethod]
     public void Servidor_sem_criptografia_avisa_com_Cancelar_como_padrao()
     {
-        PgSocket.TrustsThisComputer = false;
+        Network.TrustsThisComputer = false;
         foreach (var zoom in Zooms)
         {
             using var server = new FakePostgres(hasTls: false);
