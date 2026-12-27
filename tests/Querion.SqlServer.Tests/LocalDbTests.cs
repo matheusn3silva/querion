@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -148,6 +149,22 @@ public sealed class LocalDbTests
         Assert.AreEqual("tempdb", session.Database);
         Assert.AreEqual("tempdb", await ReadScalarAsync(session, "SELECT DB_NAME()"));
     }
+
+    [TestMethod]
+    public void O_PRINT_aparece_na_tela() => ScreenTest.Run(new SqlServerProvider(), async screen =>
+    {
+        await screen.ConnectAsync(LocalDb.Server);
+        await screen.ExecuteAndAnswerAsync(
+            "DECLARE @total int = (SELECT COUNT(*) FROM sys.databases)\r\n\r\nPRINT 'Conferindo os bancos...'\r\nPRINT CONCAT('Achei: ', @total, CHAR(10), 'Fim')",
+            "Executar mesmo assim");
+        await screen.CaptureAsync("18-print");
+        var shown = screen.Messages.Visible ? screen.Messages.Body : "";
+
+        // Com a alteração pendente, a janela perguntaria antes de fechar, e o teste ficaria parado.
+        screen.Button("Desfazer").PerformClick();
+        await ScreenTest.WaitAsync(() => !screen.Tab.IsPending);
+        StringAssert.Matches(shown, new Regex(@"^Conferindo os bancos\.\.\.\r\nAchei: \d+\r\nFim"));
+    });
 
     [TestMethod]
     public void A_tela_nao_congela_durante_uma_consulta_pesada() => ScreenTest.Run(new SqlServerProvider(), async screen =>

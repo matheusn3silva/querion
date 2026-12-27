@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Data.SqlClient;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Querion.Core;
@@ -19,7 +20,8 @@ internal sealed class SqlServerProvider : IDatabaseProvider
     private const int DatabaseChanged = 5701;
     private const int LanguageChanged = 5703;
 
-    public DatabaseProduct Product { get; } = new("SQL Server", TSqlDialect.Instance, "conexoes.json", acceptsWindowsAccount: true);
+    public DatabaseProduct Product { get; } = new(
+        "SQL Server", TSqlDialect.Instance, "conexoes.json", acceptsWindowsAccount: true, "servidor ou servidor,porta");
 
     public async Task<DbConnection> OpenAsync(
         ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token)
@@ -144,7 +146,7 @@ internal sealed class SqlServerProvider : IDatabaseProvider
     {
         var builder = new SqlConnectionStringBuilder
         {
-            DataSource = settings.Server,
+            DataSource = UseCommaBeforePort(settings.Server),
             InitialCatalog = database ?? "",
             IntegratedSecurity = settings.User is null,
             Encrypt = !IsLocalDb(settings.Server),
@@ -157,6 +159,13 @@ internal sealed class SqlServerProvider : IDatabaseProvider
         var credential = settings.User is null ? null : new SqlCredential(settings.User, settings.Password);
         return new SqlConnection(builder.ConnectionString, credential);
     }
+
+    /// <summary>
+    /// O SQL Server separa a porta com vírgula, mas "servidor:1433" é o costume nos outros programas. Um endereço IPv6
+    /// tem mais de um ":" e só leva porta entre colchetes. "tcp:" no começo é o protocolo.
+    /// </summary>
+    private static string UseCommaBeforePort(string server) =>
+        Regex.Replace(server, @"^((?:tcp:)?(?:[^:,;\[\]]+|\[[^\[\]]+\])):([0-9]{1,5})$", "$1,$2", RegexOptions.IgnoreCase);
 
     /// <summary>
     /// O LocalDB roda dentro do próprio computador, sem passar pela rede, e não aceita criptografia.

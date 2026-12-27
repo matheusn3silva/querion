@@ -64,6 +64,33 @@ public sealed class ConnectionTests
     }
 
     [TestMethod]
+    [DataRow("127.0.0.1:14333", "127.0.0.1,14333")]
+    [DataRow("servidor-exemplo:1433", "servidor-exemplo,1433")]
+    [DataRow(@"servidor-exemplo\VENDAS:1433", @"servidor-exemplo\VENDAS,1433")]
+    [DataRow("tcp:servidor-exemplo:1433", "tcp:servidor-exemplo,1433")]
+    [DataRow("[::1]:1433", "[::1],1433")]
+    [DataRow("servidor-exemplo,1433", "servidor-exemplo,1433")]
+    [DataRow("tcp:servidor-exemplo,1433", "tcp:servidor-exemplo,1433")]
+    [DataRow("tcp:servidor-exemplo", "tcp:servidor-exemplo")]
+    [DataRow("::1", "::1")]
+    [DataRow("fe80::1:1433", "fe80::1:1433")]
+    [DataRow(@"np:\\servidor-exemplo\pipe\sql\query", @"np:\\servidor-exemplo\pipe\sql\query")]
+    [DataRow(@"(localdb)\MSSQLLocalDB", @"(localdb)\MSSQLLocalDB")]
+    public void Aceita_a_porta_com_virgula_ou_dois_pontos(string typed, string expected)
+    {
+        using var connection = SqlServerProvider.CreateConnection(new ConnectionSettings(typed), null);
+        Assert.AreEqual(expected, connection.DataSource);
+    }
+
+    [TestMethod]
+    public async Task Conecta_com_dois_pontos_antes_da_porta()
+    {
+        using var server = new FakeSqlServer();
+        await FailToConnectAsync(CreateSettings(server.Address.Replace(',', ':')).TrustingAnyCertificate());
+        Assert.IsGreaterThan(0, server.Logins);
+    }
+
+    [TestMethod]
     public void O_nome_do_servidor_nao_muda_as_opcoes_de_seguranca()
     {
         const string name = "x;TrustServerCertificate=true;Encrypt=false";
