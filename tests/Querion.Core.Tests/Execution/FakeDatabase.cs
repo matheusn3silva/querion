@@ -43,9 +43,13 @@ internal sealed class FakeDatabase : IDatabaseProvider
         return table.CreateDataReader();
     }
 
+    /// <summary>Envia um aviso do servidor pela conexão mais nova, como um PRINT.</summary>
+    public Action<string> SendMessage { get; private set; }
+
     public Task<DbConnection> OpenAsync(ConnectionSettings settings, string database, Action<string> onMessage, CancellationToken token)
     {
         if (ConnectionError is not null) throw ConnectionError;
+        SendMessage = onMessage;
         var connection = new FakeConnection(this) { Settings = settings };
         Connections.Add(connection);
         return Task.FromResult<DbConnection>(connection);

@@ -14,13 +14,16 @@ internal sealed class SqlServerProvider : IDatabaseProvider
     /// <summary>Níveis de transação para os COMMIT que o programa não enxerga, dentro de uma procedure.</summary>
     private const int SpareLevels = 5;
 
+    /// <summary>Avisos que o servidor envia a cada USE, e que a tela já mostra de outro jeito.</summary>
+    private const int DatabaseChanged = 5701;
+    private const int LanguageChanged = 5703;
+
     public async Task<DbConnection> OpenAsync(
         ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token)
     {
         var connection = CreateConnection(settings, database);
         try
         {
-            connection.InfoMessage += (_, e) => onMessage(e.Message);
             try
             {
                 await connection.OpenAsync(token).ConfigureAwait(false);
@@ -32,6 +35,13 @@ internal sealed class SqlServerProvider : IDatabaseProvider
             }
 
             await ExecuteAsync(connection, $"SET TEXTSIZE {DatabaseSession.MaximumValueBytes}", token).ConfigureAwait(false);
+            connection.InfoMessage += (_, e) =>
+            {
+                foreach (SqlError message in e.Errors)
+                {
+                    if (message.Number is not (DatabaseChanged or LanguageChanged)) onMessage(message.Message);
+                }
+            };
             return connection;
         }
         catch

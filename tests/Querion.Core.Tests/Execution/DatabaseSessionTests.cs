@@ -47,6 +47,23 @@ public sealed class DatabaseSessionTests
     }
 
     [TestMethod]
+    public async Task O_aviso_do_servidor_vai_para_a_execucao_atual()
+    {
+        database.Execute = (sql, _) =>
+        {
+            database.SendMessage(sql);
+            return Task.FromResult(FakeDatabase.Table(0));
+        };
+        using var session = await ConnectAsync();
+        foreach (var script in new[] { "SELECT 'um'", "SELECT 'dois'" })
+        {
+            var run = await RunAsync(session, script);
+            Assert.AreEqual(script, run.Messages[0]);
+            session.CloseIfIdle(TimeSpan.Zero);
+        }
+    }
+
+    [TestMethod]
     public async Task Para_no_limite_de_linhas_cancela_no_servidor_e_segue_para_o_proximo_lote()
     {
         database.Execute = (_, _) => Task.FromResult(FakeDatabase.Table(50));

@@ -94,7 +94,9 @@ internal sealed class DatabaseSession : IDisposable
     private static async Task<DatabaseSession> OpenSessionAsync(
         IDatabaseProvider provider, ConnectionSettings settings, CancellationToken token)
     {
-        var connection = await provider.OpenAsync(settings, settings.Database, _ => { }, token).ConfigureAwait(false);
+        DatabaseSession? session = null;
+        var connection = await provider.OpenAsync(settings, settings.Database, message => session?.AddMessage(message), token)
+            .ConfigureAwait(false);
         IReadOnlyList<string> databases;
         try
         {
@@ -106,7 +108,8 @@ internal sealed class DatabaseSession : IDisposable
             databases = [connection.Database];
         }
 
-        return new DatabaseSession(provider, settings, connection, connection.Database, databases);
+        session = new DatabaseSession(provider, settings, connection, connection.Database, databases);
+        return session;
     }
 
     /// <summary>Outra sessão com os mesmos dados. Só conecta quando executar algo.</summary>
@@ -186,7 +189,7 @@ internal sealed class DatabaseSession : IDisposable
             if (pending is not null) throw new InvalidOperationException("Há uma alteração à espera de confirmação.");
             changingDatabase = Task.Run(async () =>
             {
-                var open = await EnsureOpenAsync(_ => { }, token).ConfigureAwait(false);
+                var open = await EnsureOpenAsync(token).ConfigureAwait(false);
                 await provider.ChangeDatabaseAsync(open, database, token).ConfigureAwait(false);
                 Database = open.Database;
                 lastUse = DateTime.UtcNow;
@@ -216,13 +219,16 @@ internal sealed class DatabaseSession : IDisposable
         if (closing is not null) _ = Task.Run(closing.Dispose);
     }
 
-    private async Task<DbConnection> EnsureOpenAsync(Action<string> onMessage, CancellationToken token)
+    /// <summary>A conexão dura mais que uma execução. O aviso do servidor é da execução atual.</summary>
+    private void AddMessage(string message) => current?.AddMessage(message);
+
+    private async Task<DbConnection> EnsureOpenAsync(CancellationToken token)
     {
         var existing = connection;
         if (existing?.State == ConnectionState.Open) return existing;
 
         CloseConnection();
-        var opened = await provider.OpenAsync(Settings, Database, onMessage, token).ConfigureAwait(false);
+        var opened = await provider.OpenAsync(Settings, Database, AddMessage, token).ConfigureAwait(false);
         if (disposed || token.IsCancellationRequested)
         {
             // Quem pediu já desistiu. Guardar esta conexão tomaria o lugar de uma mais nova.
@@ -282,7 +288,7 @@ internal sealed class DatabaseSession : IDisposable
 
     private async Task ReadAsync(QueryRun run, ScriptPlan plan, int rowLimit)
     {
-        var open = await EnsureOpenAsync(run.AddMessage, run.Token).ConfigureAwait(false);
+        var open = await EnsureOpenAsync(run.Token).ConfigureAwait(false);
         if (plan.UsesTemporary) hasTemporaryTables = true;
         var runner = new ScriptRunner(run, open, plan, rowLimit);
         Exception? failure = null;
@@ -305,7 +311,7 @@ internal sealed class DatabaseSession : IDisposable
     /// <summary>Executa a alteração na transação do programa e deixa a decisão para o usuário.</summary>
     private async Task ChangeAsync(QueryRun run, ScriptPlan plan, int rowLimit)
     {
-        var open = await EnsureOpenAsync(run.AddMessage, run.Token).ConfigureAwait(false);
+        var open = await EnsureOpenAsync(run.Token).ConfigureAwait(false);
         if (plan.UsesTemporary) hasTemporaryTables = true;
         var runner = new ScriptRunner(run, open, plan, rowLimit);
         var place = plan.DescribeDatabases(Database);
