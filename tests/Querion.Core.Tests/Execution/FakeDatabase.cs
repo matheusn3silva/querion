@@ -122,7 +122,9 @@ internal sealed class FakeConnection(FakeDatabase database) : DbConnection
 
     public override string ConnectionString { get; set; } = "";
 
-    public override string Database => "Vendas";
+    public string CurrentDatabase { get; set; } = "Vendas";
+
+    public override string Database => CurrentDatabase;
 
     public override string DataSource => "servidor-exemplo";
 

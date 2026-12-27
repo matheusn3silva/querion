@@ -41,6 +41,62 @@ public sealed class LexerDbTests
     public void Letra_parecida_nao_vira_comando() =>
         Assert.ThrowsExactly<SqlException>(() => LocalDb.Execute("SELECT 1 \uFF33\uFF25\uFF2C\uFF25\uFF23\uFF34 2"));
 
+    /// <summary>
+    /// Comandos que não começam com palavra reservada. Colados no anterior, sem ponto e vírgula, ou o servidor
+    /// recusa, ou o programa precisa perceber.
+    /// </summary>
+    [TestMethod]
+    [DataRow("RECEIVE * FROM Fila")]
+    [DataRow("SEND ON CONVERSATION @h")]
+    [DataRow("GET CONVERSATION GROUP @h FROM Fila")]
+    [DataRow("MOVE CONVERSATION @h TO @h")]
+    [DataRow("END CONVERSATION @h")]
+    [DataRow("DISABLE TRIGGER g ON Pedidos")]
+    [DataRow("ENABLE TRIGGER g ON Pedidos")]
+    [DataRow("ADD SIGNATURE TO p BY CERTIFICATE c")]
+    [DataRow("THROW 50000, 'x', 1")]
+    [DataRow("sp_rename 'a', 'b'")]
+    [DataRow("END CONVERSATION @h WITH CLEANUP")]
+    [DataRow("BEGIN CONVERSATION TIMER (@h) TIMEOUT = 1")]
+    [DataRow("BEGIN DIALOG CONVERSATION @h FROM SERVICE a TO SERVICE 'b'")]
+    [DataRow("BULK INSERT Pedidos FROM 'c:\\x'")]
+    [DataRow("OPEN SYMMETRIC KEY k DECRYPTION BY PASSWORD = 'x'")]
+    [DataRow("WITH x AS (SELECT 1 a FROM t) DELETE x WHERE a = 1")]
+    [DataRow("WRITETEXT t.c @h 'x'")]
+    [DataRow("RECONFIGURE")]
+    [DataRow("REVERT")]
+    [DataRow("CHECKPOINT")]
+    public void Comando_colado_no_anterior_nao_passa_despercebido(string command)
+    {
+        foreach (var before in new[] { "SELECT 1", "SELECT 1 AS a", "SELECT * FROM t", "DECLARE @h uniqueidentifier", "USE Vendas", "SET NOCOUNT ON" })
+        {
+            var script = before + " " + command;
+            if (!IsAccepted(script)) continue;
+            var plan = ScriptPlan.Create(script, 1);
+            Assert.IsTrue(plan.Problem is not null || plan.Mode == ScriptMode.Transaction, "Passou sem aviso nem confirmação: " + script);
+        }
+    }
+
+    /// <summary>Pergunta só se a escrita é válida. O servidor não executa nada.</summary>
+    private bool IsAccepted(string script)
+    {
+        using var connection = LocalDb.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SET PARSEONLY ON";
+        command.ExecuteNonQuery();
+        command.CommandText = script;
+        try
+        {
+            command.ExecuteNonQuery();
+            TestContext.WriteLine("O servidor aceita: " + script);
+            return true;
+        }
+        catch (SqlException)
+        {
+            return false;
+        }
+    }
+
     private static void AssertSeen(int[] characters, string before)
     {
         var missed = characters

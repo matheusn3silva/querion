@@ -248,7 +248,7 @@ internal sealed class DatabaseSession : IDisposable
             return new QueryNote("A alteração está sendo encerrada", "Espere terminar e execute de novo.");
         }
 
-        if (change is not null && plan.Mode != ScriptMode.ReadOnly)
+        if (change is not null && (plan.Mode != ScriptMode.ReadOnly || plan.ChangesDatabase))
         {
             return new QueryNote(
                 "Há uma alteração à espera da sua decisão",
@@ -285,17 +285,21 @@ internal sealed class DatabaseSession : IDisposable
         var open = await EnsureOpenAsync(run.AddMessage, run.Token).ConfigureAwait(false);
         if (plan.UsesTemporary) hasTemporaryTables = true;
         var runner = new ScriptRunner(run, open, plan, rowLimit);
+        Exception? failure = null;
         try
         {
             await runner.RunAsync().ConfigureAwait(false);
         }
-        catch (Exception error) when (!run.Token.IsCancellationRequested)
+        catch (Exception error)
         {
-            run.Finish(QueryOutcome.Failed, Explain(error, runner.CurrentLine));
-            return;
+            failure = error;
         }
 
-        run.Finish(QueryOutcome.Completed);
+        // Antes de avisar que terminou, para a tela já mostrar o banco certo.
+        UpdateDatabase(open);
+        if (failure is null) run.Finish(QueryOutcome.Completed);
+        else if (run.Token.IsCancellationRequested) run.Finish(QueryOutcome.Cancelled, "Consulta cancelada.");
+        else run.Finish(QueryOutcome.Failed, Explain(failure, runner.CurrentLine));
     }
 
     /// <summary>Executa a alteração na transação do programa e deixa a decisão para o usuário.</summary>
@@ -304,6 +308,7 @@ internal sealed class DatabaseSession : IDisposable
         var open = await EnsureOpenAsync(run.AddMessage, run.Token).ConfigureAwait(false);
         if (plan.UsesTemporary) hasTemporaryTables = true;
         var runner = new ScriptRunner(run, open, plan, rowLimit);
+        var place = plan.DescribeDatabases(Database);
         TransactionState started;
         TransactionState ended;
         bool changedNothing;
@@ -351,7 +356,7 @@ internal sealed class DatabaseSession : IDisposable
 
         var rows = plan.IsPredictable || runner.AffectedRows > 0 ? runner.AffectedRows : null;
         var change = new PendingChange(
-            rows, !plan.IsPredictable, plan.Table, Database, ended.Id != started.Id, ended.Id, ConfirmationLimit) { CanConfirm = !ended.IsDoomed };
+            rows, !plan.IsPredictable, plan.Table, place, ended.Id != started.Id, ended.Id, ConfirmationLimit) { CanConfirm = !ended.IsDoomed };
         lock (gate)
         {
             if (disposed || !ReferenceEquals(connection, open)) return;

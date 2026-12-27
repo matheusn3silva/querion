@@ -104,7 +104,7 @@ public sealed class ConfirmationTests
         using var session = await ConnectAsync();
         await ChangeAsync(session);
         var sent = database.Sent.Count;
-        foreach (var script in new[] { Update, "SELECT 1 DELETE Pedidos WHERE Id = 1", "SELECT * INTO #x FROM Pedidos", "BEGIN TRAN" })
+        foreach (var script in new[] { Update, "SELECT 1 DELETE Pedidos WHERE Id = 1", "SELECT * INTO #x FROM Pedidos", "BEGIN TRAN", "USE Outro SELECT 1" })
         {
             var refused = Start(session, script);
             await refused.Completion;
@@ -297,7 +297,7 @@ public sealed class ConfirmationTests
     [TestMethod]
     [DataRow("EXEC x")]
     [DataRow("UPDATE Pedidos SET a = 1")]
-    [DataRow("DECLARE @x int")]
+    [DataRow("SET ROWCOUNT 10")]
     public async Task Sem_autorizacao_o_script_arriscado_nao_sai_do_programa(string script)
     {
         using var session = await ConnectAsync();
@@ -419,6 +419,39 @@ public sealed class ConfirmationTests
         using var session = await ConnectAsync();
         await ChangeAsync(session);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => session.ChangeDatabaseAsync("Outro", CancellationToken.None));
+    }
+
+    /// <summary>A aba precisa mostrar o banco em uso, mesmo quando o script falha depois do USE.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task USE_troca_o_banco_da_aba(bool fails)
+    {
+        database.ExecuteOn = (connection, _) =>
+        {
+            connection.CurrentDatabase = "Financeiro";
+            return fails ? throw new InvalidOperationException("original") : FakeReader.Change(0);
+        };
+        using var session = await ConnectAsync();
+        var run = Start(session, "USE Financeiro SELECT 1");
+        await run.Completion;
+        Assert.AreEqual(fails ? QueryOutcome.Failed : QueryOutcome.Completed, run.Outcome);
+        Assert.AreEqual("Financeiro", session.Database);
+        CollectionAssert.DoesNotContain(database.Sent, "[ABRE]");
+    }
+
+    [TestMethod]
+    public async Task A_pendencia_cita_o_banco_alterado_e_nao_o_ultimo_USE()
+    {
+        database.ExecuteOn = (connection, _) =>
+        {
+            connection.CurrentDatabase = "Financeiro";
+            return FakeReader.Change(3);
+        };
+        using var session = await ConnectAsync();
+        await Start(session, Update + " USE Financeiro").Completion;
+        Assert.AreEqual("Vendas", session.Pending!.Database);
+        Assert.AreEqual("Financeiro", session.Database);
     }
 
     private static QueryRun Start(DatabaseSession session, string script) => session.Start(ScriptPlan.Create(script, 1), 1000);

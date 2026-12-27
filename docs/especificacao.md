@@ -70,6 +70,7 @@ O desenho de cada tela está em [telas.md](telas.md).
 | Tipo de comando | Comportamento |
 |---|---|
 | `SELECT` | Executa direto |
+| `DECLARE`, `USE` e `SET NOCOUNT` | Executa direto, sem aviso: não alteram dados |
 | `INSERT`, `UPDATE`, `DELETE`, `MERGE` | Executa dentro de transação e pede confirmação |
 | `UPDATE` ou `DELETE` sem `WHERE` | Aviso forte **antes** de executar; depois, o fluxo normal |
 | `EXEC` de procedure | Avisa que não dá para prever o efeito; depois, o fluxo normal |
@@ -94,6 +95,13 @@ Script que já controla transação passa pelo mesmo fluxo:
 - Se um lote separado por `GO` falhar, os seguintes não rodam, pelo mesmo motivo.
 - `BEGIN TRAN`, `COMMIT` ou `ROLLBACK` no mesmo lote que `WHILE` ou `GOTO` é bloqueado, porque não dá para contar quantas vezes ele vai rodar.
 - Se nenhuma linha mudou, o programa desfaz e avisa, sem pedir confirmação.
+
+Para a confirmação dizer a verdade:
+
+- O aviso e a faixa citam o banco **alterado**, e não o da aba. Vale para `USE Financeiro` e para `UPDATE Financeiro.dbo.Contas`. Se forem vários, cita todos.
+- `SET NOCOUNT ON` é enviado como `OFF`. Ligado, ele esconderia quantas linhas mudaram, e não tem outro efeito.
+- Com alteração pendente, `USE` é recusado.
+- Os outros comandos `SET` continuam com aviso.
 
 Uma procedure com `COMMIT` próprio pode gravar antes da confirmação. O aviso de `EXEC` precisa dizer isso. Se a transação do programa não existir mais no fim da execução, mostre que os dados podem já ter sido gravados, em vez da faixa de confirmação.
 

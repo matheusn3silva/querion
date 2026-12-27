@@ -134,7 +134,6 @@ internal sealed class QueryView : Panel
 
     private bool IsRunning => refresh.Enabled;
 
-    private string Place => $"{session.Database} ({connectionName})";
 
     public void FocusEditor() => editor.Focus();
 
@@ -238,7 +237,7 @@ internal sealed class QueryView : Panel
         {
             var status = footer.Status;
             footer.Status = "Aguardando você";
-            if (Warnings.AskToRun(FindForm()!, plan, Place)) plan.Authorize();
+            if (Warnings.AskToRun(FindForm()!, plan, session.Database, connectionName)) plan.Authorize();
             if (IsDisposed) return;
             footer.Status = status;
         }

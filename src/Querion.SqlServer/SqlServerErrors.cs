@@ -9,6 +9,9 @@ namespace Querion.SqlServer;
 /// <summary>Explica em português os erros mais comuns do SQL Server.</summary>
 internal static class SqlServerErrors
 {
+    /// <summary>Marca, em Exception.Data, um erro que aconteceu ao abrir a conexão.</summary>
+    public const string Opening = "Querion.Abrindo";
+
     public static DatabaseError Describe(Exception error, string? database)
     {
         if (error is not SqlException sql)
@@ -62,6 +65,15 @@ internal static class SqlServerErrors
             return new(
                 "Este servidor só aceita uma criptografia antiga",
                 "Este Windows não usa mais essa versão. Peça ao responsável pelo servidor para ativar o TLS 1.2.");
+        }
+
+        // O servidor fechou a conexão sem informar o motivo. É o que acontece quando ele exige o modo Strict (TDS 8.0).
+        if (error.Number is 233 or 10053 or 10054 && error.Data.Contains(Opening))
+        {
+            return new(
+                "O servidor encerrou a conexão antes do login",
+                "Ele pode exigir a criptografia “Strict”, que o Querion ainda não tem, ou só aceitar uma antiga, que este Windows "
+                    + "não usa mais. Se antes funcionava, tente de novo. Senão, fale com o responsável pelo servidor.");
         }
 
         var name = FindQuotedName(error.Message);

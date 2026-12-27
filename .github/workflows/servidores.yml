@@ -1,0 +1,58 @@
+name: Servidores recentes
+
+# O LocalDB não aceita criptografia. Aqui o Querion conecta em um SQL Server de verdade, como os clientes têm.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/servidores.yml
+      - scripts/instalar-sqlserver.ps1
+      - scripts/configurar-criptografia.ps1
+      - src/Querion.SqlServer/**
+      - tests/Querion.SqlServer.Tests/EncryptionTests.cs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  criptografia:
+    name: SQL Server ${{ matrix.versao }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        versao: ['2022', '2025']
+    env:
+      QUERION_VERSAO: ${{ matrix.versao }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compilar
+        run: dotnet build -c Release
+
+      - name: Instalar o SQL Server
+        run: |
+          $senha = "aA1!$([guid]::NewGuid().ToString('N'))"
+          "::add-mask::$senha"
+          "QUERION_SENHA=$senha" >> $env:GITHUB_ENV
+          ./scripts/instalar-sqlserver.ps1 -Versao $env:QUERION_VERSAO -SenhaSa $senha
+
+      - name: Testar cada forma de criptografia
+        run: |
+          $falhas = @()
+          foreach ($cenario in 'proprio', 'exigida', 'confiavel', 'strict') {
+            "::group::$cenario"
+            ./scripts/configurar-criptografia.ps1 -Cenario $cenario
+            $env:QUERION_CENARIO = $cenario
+            dotnet test tests/Querion.SqlServer.Tests -c Release --no-build --filter 'ClassName~EncryptionTests' --logger 'console;verbosity=detailed'
+            if ($LASTEXITCODE) { $falhas += $cenario }
+            '::endgroup::'
+          }
+          if ($falhas) { throw "Falhou em: $($falhas -join ', ')" }

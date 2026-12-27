@@ -37,35 +37,48 @@ internal sealed class ScriptPlan
     /// Comandos de controle, que não alteram nada sozinhos. O que vem dentro deles é classificado à parte.
     /// </summary>
     private static readonly HashSet<string> ControlFlow =
-        ["BEGIN", "BREAK", "CONTINUE", "DECLARE", "ELSE", "END", "IF", "PRINT", "RAISERROR", "RETURN", "THROW", "WAITFOR"];
+        ["BEGIN", "BREAK", "CONTINUE", "ELSE", "END", "IF", "PRINT", "RAISERROR", "RETURN", "THROW", "WAITFOR"];
 
     private const int MaximumCommits = 10_000;
 
     private readonly HashSet<string> savePoints = new(StringComparer.Ordinal);
     private readonly HashSet<string> tables = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<RiskyStatement> withoutWhere = [];
+    private readonly List<string?> databases = [];
     private readonly int firstLine;
     private bool wasAuthorized;
     private long openTransactions;
     private long commits;
     private string? firstTable;
+    private string? databaseInUse;
+    private bool maySkipCommands;
+    private bool mayUseOtherDatabase;
 
     private ScriptPlan(string script, int firstLine)
     {
         this.firstLine = firstLine;
-        Batches = BatchSplitter.Split(script);
-        if (Batches.Count == 0)
+        var batches = BatchSplitter.Split(script);
+        Batches = batches;
+        if (batches.Count == 0)
         {
             Problem = new QueryNote("Não há nada para executar", "Escreva um comando no editor e tente de novo.");
             return;
         }
 
-        foreach (var batch in Batches)
+        for (var i = 0; i < batches.Count; i++)
         {
+            var batch = batches[i];
             var statements = SqlClassifier.Classify(batch.Text);
             Problem = FindStructure(batch, statements) ?? FindLoop(batch, statements) ?? FollowTransactions(batch, statements);
             if (Problem is not null) return;
-            foreach (var statement in statements) Register(batch, statement);
+            var hasSelect = false;
+            foreach (var statement in statements)
+            {
+                Register(batch, statement, hasSelect);
+                hasSelect |= statement.Kind == SqlStatementKind.Select;
+            }
+
+            batches[i] = ShowingRowCount(batch, statements);
         }
     }
 
@@ -94,6 +107,12 @@ internal sealed class ScriptPlan
     /// <summary>Cria ou usa tabela temporária, que some quando a conexão fecha.</summary>
     public bool UsesTemporary { get; private set; }
 
+    /// <summary>Tem USE, que troca o banco da aba.</summary>
+    public bool ChangesDatabase { get; private set; }
+
+    /// <summary>Pode alterar dados em mais de um banco.</summary>
+    public bool HasManyDatabases => databases.Count > 1;
+
     /// <summary>Tabela alterada, quando é uma só.</summary>
     public string? Table => tables.Count == 1 ? firstTable : null;
 
@@ -104,6 +123,16 @@ internal sealed class ScriptPlan
 
     /// <summary>O usuário leu o aviso e quer executar mesmo assim.</summary>
     public void Authorize() => wasAuthorized = true;
+
+    /// <summary>Onde o script altera dados, como em "Vendas" ou "Vendas e Financeiro".</summary>
+    /// <param name="current">Banco da aba antes da execução.</param>
+    public string DescribeDatabases(string current)
+    {
+        var names = databases.Count == 0 ? [databaseInUse ?? current] : databases.ConvertAll(name => name ?? current);
+        var text = names[0];
+        for (var i = 1; i < names.Count; i++) text += (i == names.Count - 1 ? " e " : ", ") + names[i];
+        return mayUseOtherDatabase ? text + " ou outro que o script escolher" : text;
+    }
 
     /// <summary>Linha do editor em que o lote começa.</summary>
     public int LineOf(SqlBatch batch) => firstLine + batch.FirstLine - 1;
@@ -189,7 +218,7 @@ internal sealed class ScriptPlan
     {
         switch (statement)
         {
-            case { Kind: SqlStatementKind.Select or SqlStatementKind.Temporary }:
+            case { Kind: SqlStatementKind.Select or SqlStatementKind.Temporary or SqlStatementKind.Setup }:
             case { Kind: SqlStatementKind.Unknown } when ControlFlow.Contains(statement.Command.ToUpperInvariant()):
                 return null;
 
@@ -221,11 +250,29 @@ internal sealed class ScriptPlan
         return null;
     }
 
-    private void Register(SqlBatch batch, SqlStatement statement)
+    /// <summary>
+    /// Troca SET NOCOUNT ON por OFF. Ligado, ele esconderia quantas linhas mudaram, e não tem outro efeito.
+    /// </summary>
+    private static SqlBatch ShowingRowCount(SqlBatch batch, IReadOnlyList<SqlStatement> statements)
+    {
+        var text = batch.Text;
+        for (var i = statements.Count - 1; i >= 0; i--)
+        {
+            if (statements[i] is not { Kind: SqlStatementKind.Setup, Command: "SET NOCOUNT", Name: "ON" } statement) continue;
+            text = text.Substring(0, statement.NamePosition) + "OFF" + text.Substring(statement.NamePosition + 2);
+        }
+
+        return new SqlBatch(text, batch.FirstLine, batch.Repeat);
+    }
+
+    private void Register(SqlBatch batch, SqlStatement statement, bool hasSelectBefore)
     {
         switch (statement.Kind)
         {
             case SqlStatementKind.Select:
+                return;
+            case SqlStatementKind.Setup:
+                if (statement.Command == "USE") RegisterUse(batch, statement.Name, hasSelectBefore);
                 return;
             case SqlStatementKind.Temporary:
                 UsesTemporary = true;
@@ -235,14 +282,33 @@ internal sealed class ScriptPlan
                 var table = statement.Name ?? "?";
                 firstTable ??= table;
                 tables.Add(table);
+                AddDatabase(statement.Database ?? databaseInUse);
                 if (statement.MissingWhere) withoutWhere.Add(new RiskyStatement(statement.Command, statement.Name, LineOf(batch, statement)));
                 break;
             case SqlStatementKind.Execute:
             case SqlStatementKind.Unknown:
                 Unpredictable ??= new RiskyStatement(statement.Command, null, LineOf(batch, statement));
+                if (statement.Kind == SqlStatementKind.Unknown) maySkipCommands = true;
+                if (!ControlFlow.Contains(statement.Command.ToUpperInvariant())) AddDatabase(databaseInUse);
                 break;
         }
 
         Mode = ScriptMode.Transaction;
+    }
+
+    private void RegisterUse(SqlBatch batch, string? name, bool hasSelectBefore)
+    {
+        // Um IF pode pular o USE, e na segunda volta do GO o banco do começo já é outro.
+        if (maySkipCommands || (batch.Repeat > 1 && databases.Count > 0)) mayUseOtherDatabase = true;
+
+        // Parar no limite de linhas de um SELECT pularia o USE.
+        if (hasSelectBefore && Mode == ScriptMode.ReadOnly) Mode = ScriptMode.Direct;
+        ChangesDatabase = true;
+        databaseInUse = name;
+    }
+
+    private void AddDatabase(string? name)
+    {
+        if (!databases.Exists(known => string.Equals(known, name, StringComparison.OrdinalIgnoreCase))) databases.Add(name);
     }
 }
