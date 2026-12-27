@@ -51,6 +51,19 @@ public sealed class ConnectionTests
     }
 
     [TestMethod]
+    [DataRow(@"(localdb)\MSSQLLocalDB", false)]
+    [DataRow(@"servidor-exemplo\(localdb)\x", true)]
+    [DataRow("(localdb)", true)]
+    [DataRow("(local)", true)]
+    [DataRow("localhost", true)]
+    [DataRow(".", true)]
+    public void So_o_LocalDB_fica_sem_criptografia(string server, bool encrypted)
+    {
+        using var connection = SqlServerProvider.CreateConnection(new ConnectionSettings(server), null);
+        Assert.AreEqual(encrypted, new SqlConnectionStringBuilder(connection.ConnectionString).Encrypt);
+    }
+
+    [TestMethod]
     public void O_nome_do_servidor_nao_muda_as_opcoes_de_seguranca()
     {
         const string name = "x;TrustServerCertificate=true;Encrypt=false";

@@ -52,7 +52,7 @@ internal sealed class SqlServerProvider : IDatabaseProvider
             DataSource = settings.Server,
             InitialCatalog = database ?? "",
             IntegratedSecurity = settings.User is null,
-            Encrypt = true,
+            Encrypt = !IsLocalDb(settings.Server),
             TrustServerCertificate = settings.TrustsAnyCertificate,
             Pooling = false,
             ApplicationName = "Querion",
@@ -62,6 +62,12 @@ internal sealed class SqlServerProvider : IDatabaseProvider
         var credential = settings.User is null ? null : new SqlCredential(settings.User, settings.Password);
         return new SqlConnection(builder.ConnectionString, credential);
     }
+
+    /// <summary>
+    /// O LocalDB roda dentro do próprio computador, sem passar pela rede, e não aceita criptografia.
+    /// É a única exceção.
+    /// </summary>
+    private static bool IsLocalDb(string server) => server.StartsWith(@"(localdb)\", StringComparison.OrdinalIgnoreCase);
 
     private static async Task ExecuteAsync(DbConnection connection, string sql, CancellationToken token)
     {

@@ -51,6 +51,7 @@ internal static class SqlServerErrors
             -2 => "O servidor demorou demais para responder.",
             -1 or 2 or 53 or 1225 or 10060 or 10061 or 11001 =>
                 "Não foi possível encontrar o servidor. Confira o nome, a rede e se o SQL Server aceita conexões remotas.",
+            20 => "Este servidor não aceita conexão criptografada, e o Querion não conecta sem ela.",
             64 or 121 or 233 or 10053 or 10054 => "A conexão com o servidor caiu. Execute de novo para reconectar.",
             4060 => "Este usuário não consegue abrir o banco informado, ou o banco não existe.",
             18456 => "Usuário ou senha incorretos.",

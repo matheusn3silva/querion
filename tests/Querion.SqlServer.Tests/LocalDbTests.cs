@@ -185,7 +185,7 @@ public sealed class LocalDbTests
     });
 
     private static Task<DatabaseSession> ConnectAsync() => DatabaseSession.ConnectAsync(
-        new SqlServerProvider(), new ConnectionSettings(Server).TrustingAnyCertificate(), CancellationToken.None);
+        new SqlServerProvider(), new ConnectionSettings(Server), CancellationToken.None);
 
     private static async Task<QueryRun> RunAsync(DatabaseSession session, string script)
     {
