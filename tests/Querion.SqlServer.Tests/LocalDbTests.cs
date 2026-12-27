@@ -110,6 +110,21 @@ public sealed class LocalDbTests
     }
 
     [TestMethod]
+    public async Task Avisos_do_servidor_aparecem_nas_mensagens()
+    {
+        using var session = await ConnectAsync();
+        for (var i = 0; i < 2; i++)
+        {
+            var plan = ScriptPlan.Create("USE tempdb\nPRINT 'olá'", 1);
+            plan.Authorize();
+            var run = session.Start(plan, 1000);
+            await run.Completion;
+            Assert.AreEqual("olá", string.Join("|", run.Messages), run.Note?.Original);
+            await session.UndoAsync();
+        }
+    }
+
+    [TestMethod]
     public async Task Cada_aba_tem_a_sua_conexao_e_a_parada_volta_sozinha()
     {
         using var first = await ConnectAsync();
