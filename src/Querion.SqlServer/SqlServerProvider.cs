@@ -21,7 +21,16 @@ internal sealed class SqlServerProvider : IDatabaseProvider
         try
         {
             connection.InfoMessage += (_, e) => onMessage(e.Message);
-            await connection.OpenAsync(token).ConfigureAwait(false);
+            try
+            {
+                await connection.OpenAsync(token).ConfigureAwait(false);
+            }
+            catch (SqlException error)
+            {
+                error.Data[SqlServerErrors.Opening] = true;
+                throw;
+            }
+
             await ExecuteAsync(connection, $"SET TEXTSIZE {DatabaseSession.MaximumValueBytes}", token).ConfigureAwait(false);
             return connection;
         }

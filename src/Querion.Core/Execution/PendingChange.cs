@@ -20,6 +20,7 @@ internal sealed class PendingChange(
     /// <summary>Tabela alterada, quando é uma só.</summary>
     public string? Table { get; } = table;
 
+    /// <summary>Banco alterado. Pode ser mais de um, como em "Vendas e Financeiro".</summary>
     public string Database { get; } = database;
 
     /// <summary>Uma procedure encerrou a transação do programa: parte pode já estar gravada.</summary>

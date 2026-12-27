@@ -12,16 +12,18 @@ internal static class Warnings
 {
     private const int MaximumListed = 5;
 
-    /// <param name="place">Banco e conexão, como em "Vendas (Cliente A)".</param>
+    /// <param name="database">Banco da aba. O script pode usar outro.</param>
+    /// <param name="connection">Nome da conexão, para não confundir um cliente com outro.</param>
     /// <returns>Verdadeiro se o usuário quer executar mesmo assim.</returns>
-    public static bool AskToRun(IWin32Window owner, ScriptPlan plan, string place)
+    public static bool AskToRun(IWin32Window owner, ScriptPlan plan, string database, string connection)
     {
-        using var dialog = CreateForRun(plan, place);
+        using var dialog = CreateForRun(plan, database, connection);
         return dialog.ShowDialog(owner) == DialogResult.Yes;
     }
 
-    public static WarningDialog CreateForRun(ScriptPlan plan, string place)
+    public static WarningDialog CreateForRun(ScriptPlan plan, string database, string connection)
     {
+        var place = $"{(plan.HasManyDatabases ? "nos bancos" : "no banco")} {plan.DescribeDatabases(database)} ({connection})";
         var titles = new List<string>();
         var body = new List<string>();
         if (plan.WithoutWhere.Count > 0) DescribeWithoutWhere(plan.WithoutWhere, place, titles, body);
@@ -44,7 +46,7 @@ internal static class Warnings
         var rows = change.DescribeRows();
         using var dialog = new WarningDialog(
             rows is null ? "Há uma alteração sem confirmar" : $"Há {rows} sem confirmar",
-            $"A aba **{tab}** tem uma alteração no banco {change.Database} que ainda não foi gravada. O que fazer com ela?",
+            $"A aba **{tab}** tem uma alteração em {change.Database} que ainda não foi gravada. O que fazer com ela?",
             "",
             new FlatButton("Desfazer e fechar", ButtonKind.Primary) { DialogResult = DialogResult.No },
             new FlatButton("Confirmar e fechar") { DialogResult = DialogResult.Yes, Enabled = change.CanConfirm },
@@ -59,7 +61,7 @@ internal static class Warnings
             titles.Add($"{statements.Count} comandos deste script não têm WHERE");
             var lines = statements.Take(MaximumListed).Select(s => $"{s.Command} em **{s.Table ?? "?"}**, na linha {s.Line}").ToList();
             if (statements.Count > MaximumListed) lines.Add($"e mais {statements.Count - MaximumListed}");
-            body.Add($"Eles podem atingir **todas as linhas** das tabelas, no banco {place}:\n" + string.Join("\n", lines));
+            body.Add($"Eles podem atingir **todas as linhas** das tabelas, {place}:\n" + string.Join("\n", lines));
             return;
         }
 
@@ -73,13 +75,13 @@ internal static class Warnings
         if (action.Length == 0)
         {
             titles.Add($"Este {statement.Command} pode atingir a tabela inteira");
-            body.Add($"Ele tem outra alteração de dados dentro dele, e não dá para saber quais linhas serão atingidas, no banco {place}.");
+            body.Add($"Ele tem outra alteração de dados dentro dele, e não dá para saber quais linhas serão atingidas, {place}.");
             return;
         }
 
         titles.Add($"Este {statement.Command} não tem WHERE");
         var table = statement.Table is null ? "" : $" da tabela **{statement.Table}**";
-        body.Add($"Ele pode {action} **todas as linhas**{table}, no banco {place}.");
+        body.Add($"Ele pode {action} **todas as linhas**{table}, {place}.");
     }
 
     private static void DescribeUnpredictable(RiskyStatement statement, string place, List<string> titles, List<string> body)
@@ -87,12 +89,12 @@ internal static class Warnings
         if (statement.Command.StartsWith("EXEC", StringComparison.OrdinalIgnoreCase))
         {
             titles.Add($"Não dá para prever o efeito deste {statement.Command}");
-            body.Add($"Uma procedure pode alterar qualquer dado que o seu usuário alcança, no banco {place}.");
+            body.Add($"Uma procedure pode alterar qualquer dado que o seu usuário alcança, {place}.");
         }
         else
         {
             titles.Add($"O Querion não sabe o que “{statement.Command}” faz");
-            body.Add($"Por segurança, o script da linha {statement.Line} em diante é tratado como se pudesse alterar dados, no banco {place}.");
+            body.Add($"Por segurança, o script da linha {statement.Line} em diante é tratado como se pudesse alterar dados, {place}.");
         }
 
         body.Add("Se houver um COMMIT nesse código, parte pode ser gravada **antes** da sua confirmação.");

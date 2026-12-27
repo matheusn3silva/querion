@@ -63,6 +63,10 @@ public sealed class ConfirmationDbTests
     [DataRow(Update + " RAISERROR('parou', 16, 1)")]
     [DataRow("SET NOEXEC ON\nGO\n" + Update)]
     [DataRow("SET NOCOUNT ON " + Update)]
+    [DataRow("USE tempdb " + Update)]
+    [DataRow("USE BancoQueNaoExiste " + Update)]
+    [DataRow("USE BancoQueNaoExiste\nGO\n" + Update)]
+    [DataRow("DECLARE @id int = 12 UPDATE " + Table + " SET Valor = 1000 WHERE Id <= @id")]
     [DataRow("BEGIN TRAN " + Update + " SELECT * FROM " + Table + " ROLLBACK")]
     [DataRow("SELECT * INTO #x FROM " + Table + " DELETE " + Table + " WHERE Id IN (SELECT Id FROM #x)")]
     public async Task Sem_confirmar_nada_e_gravado(string script)
@@ -90,6 +94,8 @@ public sealed class ConfirmationDbTests
     [DataRow("BEGIN TRAN " + Update + " COMMIT", 12)]
     [DataRow("BEGIN TRAN " + Update, 12)]
     [DataRow(Update + "\nGO 2", 24)]
+    [DataRow("SET NOCOUNT ON " + Update, 12)]
+    [DataRow("USE tempdb\nGO\nSET NOCOUNT ON\nDECLARE @id int = 12\nUPDATE dbo.QuerionPedidos SET Valor = 1000 WHERE Id <= @id", 12)]
     public async Task Confirmar_grava(string script, int rows)
     {
         using var session = await ConnectAsync();
@@ -105,7 +111,7 @@ public sealed class ConfirmationDbTests
     public async Task NOCOUNT_de_um_script_anterior_nao_esconde_a_quantidade()
     {
         using var session = await ConnectAsync();
-        await RunAsync(session, "SET NOCOUNT ON");
+        await RunAsync(session, "SET NOCOUNT, ANSI_NULLS ON");
         await session.UndoAsync();
         await RunAsync(session, Update);
         Assert.AreEqual(12, session.Pending!.Rows);

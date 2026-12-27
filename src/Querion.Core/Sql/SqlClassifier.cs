@@ -23,12 +23,16 @@ internal enum SqlStatementKind
     /// <summary>BEGIN TRAN, COMMIT, ROLLBACK ou SAVE TRAN.</summary>
     Transaction,
 
+    /// <summary>DECLARE, USE ou SET NOCOUNT. Prepara os comandos seguintes e não altera dados.</summary>
+    Setup,
+
     /// <summary>Não reconhecido. Trate como perigoso.</summary>
     Unknown,
 }
 
 internal sealed class SqlStatement(
-    SqlStatementKind kind, string command, int position, bool missingWhere = false, string? name = null)
+    SqlStatementKind kind, string command, int position, bool missingWhere = false, string? name = null, string? database = null,
+    int namePosition = -1)
 {
     public SqlStatementKind Kind { get; } = kind;
 
@@ -41,8 +45,16 @@ internal sealed class SqlStatement(
     /// <summary>UPDATE ou DELETE que pode atingir a tabela inteira.</summary>
     public bool MissingWhere { get; } = missingWhere;
 
-    /// <summary>Tabela alterada, só para mostrar, ou nome da transação ou do ponto salvo.</summary>
+    /// <summary>
+    /// Tabela alterada, só para mostrar, nome da transação ou do ponto salvo, banco do USE ou valor do SET NOCOUNT.
+    /// </summary>
     public string? Name { get; } = name;
+
+    /// <summary>Posição do valor do SET NOCOUNT no texto do lote, ou -1.</summary>
+    public int NamePosition { get; } = namePosition;
+
+    /// <summary>Banco escrito no nome da tabela, como em Vendas.dbo.Pedidos, ou nulo.</summary>
+    public string? Database { get; } = database;
 }
 
 /// <summary>
@@ -75,6 +87,12 @@ internal sealed class SqlClassifier
         "ERRLVL EXIT FILE FILLFACTOR FOREIGN FUNCTION IDENTITY_INSERT LINENO NOCHECK NONCLUSTERED OFFSETS PRIMARY PROC " +
         "PROCEDURE REFERENCES REPLICATION RESTRICT RULE SCHEMA SECURITYAUDIT STATISTICS TABLE TRAN TRANSACTION TRIGGER " +
         "UNIQUE VIEW");
+
+    /// <summary>
+    /// Fazem parte de comandos que não começam com palavra reservada, como END CONVERSATION. Soltas depois de um
+    /// DECLARE, são suspeitas.
+    /// </summary>
+    private static readonly HashSet<string> LooseStarts = Words("ADD CONVERSATION DISABLE ENABLE GET MOVE RECEIVE SEND THROW TRIGGER");
 
     private readonly string sql;
     private readonly List<SqlToken> tokens;
@@ -205,10 +223,14 @@ internal sealed class SqlClassifier
             if (CommandStarts.Contains(word))
             {
                 if (depth == 0 && i > commandIndex) break;
-                if (insideSelect) MarkUnknown(i);
+                if (insideSelect || kind == SqlStatementKind.Setup) MarkUnknown(i);
                 else if (ChangeCommands.Contains(word)) hasNestedChange = true;
             }
             else if (insideSelect && (OutsideSelect.Contains(word) || word == "INTO"))
+            {
+                MarkUnknown(i);
+            }
+            else if (kind == SqlStatementKind.Setup && depth == 0 && LooseStarts.Contains(word))
             {
                 MarkUnknown(i);
             }
@@ -216,13 +238,26 @@ internal sealed class SqlClassifier
 
         if (depth > 0) MarkUnknown(commandIndex);
 
+        // USE e SET NOCOUNT têm tamanho fixo. Qualquer coisa a mais é outro comando.
+        var end = i > 0 && IsSymbol(i - 1, ';') ? i - 1 : i;
+        if (command == "USE" && !(end == commandIndex + 2 && IsName(commandIndex + 1))) MarkUnknown(commandIndex);
+        if (command == "SET" && end != commandIndex + 3) MarkUnknown(commandIndex);
+
         string? name = null;
+        string? database = null;
+        var namePosition = -1;
         var target = -1;
         switch (kind)
         {
             case SqlStatementKind.DataChange:
                 target = FindTarget(commandIndex);
-                name = target < 0 ? null : FindTable(target, i);
+                if (target >= 0)
+                {
+                    var table = FindTable(target, i);
+                    name = NameAt(LastPart(table));
+                    database = FindDatabase(table);
+                }
+
                 if (first == commandIndex && !hasNestedChange && OnlyChangesTemporary(target, i)) kind = SqlStatementKind.Temporary;
                 break;
             case SqlStatementKind.Structure when command != "SELECT":
@@ -233,6 +268,14 @@ internal sealed class SqlClassifier
                 }
 
                 break;
+            case SqlStatementKind.Setup when command == "USE":
+                name = NameAt(commandIndex + 1);
+                break;
+            case SqlStatementKind.Setup when command == "SET":
+                shown = "SET NOCOUNT";
+                name = WordAt(commandIndex + 2);
+                namePosition = tokens[commandIndex + 2].Start;
+                break;
             case SqlStatementKind.Transaction:
                 shown = command is "BEGIN" or "SAVE" ? command + " TRAN" : command;
                 var nameIndex = commandIndex + (WordAt(commandIndex + 1) is "TRAN" or "TRANSACTION" or "WORK" ? 2 : 1);
@@ -242,7 +285,7 @@ internal sealed class SqlClassifier
 
         var missingWhere = kind == SqlStatementKind.DataChange
             && (hasNestedChange || (command is "UPDATE" or "DELETE" && !hasWhere));
-        statements.Add(new SqlStatement(kind, shown, tokens[shownAt].Start, missingWhere, name));
+        statements.Add(new SqlStatement(kind, shown, tokens[shownAt].Start, missingWhere, name, database, namePosition));
 
         if (remote >= 0)
         {
@@ -281,6 +324,8 @@ internal sealed class SqlClassifier
         "BEGIN" or "SAVE" when WordAt(index + 1) is "TRAN" or "TRANSACTION" => SqlStatementKind.Transaction,
         "SELECT" => SqlStatementKind.Select,
         "EXEC" or "EXECUTE" => SqlStatementKind.Execute,
+        "DECLARE" or "USE" => SqlStatementKind.Setup,
+        "SET" when WordAt(index + 1) == "NOCOUNT" && WordAt(index + 2) is "ON" or "OFF" => SqlStatementKind.Setup,
         _ when ChangeCommands.Contains(command) => SqlStatementKind.DataChange,
         _ when StructureCommands.Contains(command) => SqlStatementKind.Structure,
         _ => SqlStatementKind.Unknown,
@@ -328,9 +373,9 @@ internal sealed class SqlClassifier
     }
 
     /// <summary>
-    /// Nome para mostrar ao usuário. Em "UPDATE p ... FROM Pedidos p", devolve Pedidos.
+    /// Posição do nome para mostrar ao usuário. Em "UPDATE p ... FROM Pedidos p", é a de Pedidos.
     /// </summary>
-    private string FindTable(int target, int end)
+    private int FindTable(int target, int end)
     {
         var name = NameAt(LastPart(target));
         for (var i = target + 1; i < end; i++)
@@ -339,10 +384,27 @@ internal sealed class SqlClassifier
 
             var table = LastPart(i);
             var alias = WordAt(table + 1) == "AS" ? table + 2 : table + 1;
-            if (alias < end && IsName(alias) && SameName(NameAt(alias), name)) return NameAt(table);
+            if (alias < end && IsName(alias) && SameName(NameAt(alias), name)) return i;
         }
 
-        return name;
+        return target;
+    }
+
+    /// <summary>O banco em "banco.esquema.tabela" ou "banco..tabela", com o servidor na frente quando há quatro partes.</summary>
+    private string? FindDatabase(int start)
+    {
+        var dots = new List<int>();
+        for (var i = start; i < LastPart(start); i++)
+        {
+            if (IsSymbol(i, '.')) dots.Add(i);
+        }
+
+        return dots.Count switch
+        {
+            2 => NameAt(start),
+            3 => IsName(dots[0] + 1) ? $"{NameAt(start)}.{NameAt(dots[0] + 1)}" : NameAt(start),
+            _ => null,
+        };
     }
 
     /// <summary>

@@ -26,7 +26,7 @@ O .NET Framework já vem no Windows 10 (desde 1607), no 11 e no Server 2016 ou m
 | C++ | Não medido | Bem leve, mas erro de memória vira falha de segurança e o desenvolvimento é mais lento |
 | Electron | Não medido | Carrega um navegador inteiro |
 
-**O que aceitamos em troca:** o .NET Framework recebe correções de segurança, mas não novidades. O driver do Windows não tem o modo `Encrypt=Strict` do SQL Server 2022 (confirmado na fase 1). Se um cliente exigir, avalie `Microsoft.Data.SqlClient`.
+**O que aceitamos em troca:** o .NET Framework recebe correções de segurança, mas não novidades. O driver do Windows não tem o modo `Encrypt=Strict`, do SQL Server 2022 em diante; ver "Criptografia da conexão".
 
 **Por que alvo 4.6.2 se o suporte dela termina em 12/01/2027:** o alvo é a versão mínima, não a que roda. As versões 4.x se substituem no lugar, então em um Windows 11 o programa roda sobre a 4.8.1. O fim de suporte atinge o Server 2016 como um todo, na mesma data.
 
@@ -81,12 +81,26 @@ querion/
 - **Transação do programa:** `SET XACT_ABORT ON` e vários `BEGIN TRAN` por fora do script: um para cada `COMMIT` que ele pode executar, mais cinco de reserva para os que estão dentro de uma procedure. Cada `COMMIT` fecha um nível, e só o último grava. `SET IMPLICIT_TRANSACTIONS ON` faz com que uma alteração depois de um `ROLLBACK` caia em outra transação, em vez de ser gravada direto.
 - **Conferência da transação:** o programa guarda o número da transação (`sys.dm_exec_requests`, que todo usuário pode ler para a própria sessão). Se ele mudar, uma procedure encerrou a transação, e a tela avisa que parte pode já estar gravada. O número é conferido de novo antes de gravar.
 - **Contagem de linhas:** é a que o servidor informa, e pode incluir linhas alteradas por gatilhos. Com procedure, aparece como "pelo menos".
+- **Banco alterado:** quem descobre é o `ScriptPlan`, pela leitura do script. Um `USE` dentro de um `IF` pode não rodar, e nesse caso a tela diz "ou outro que o script escolher". Sinônimos e visões que apontam para outro banco não são percebidos.
 - **Editor próprio** (`CodeEditor`), que desenha só as linhas visíveis, direto no GDI. Num texto de 890 mil caracteres, cada letra digitada leva cerca de 12 ms. O texto, o cursor e o desfazer ficam em `Core/Editing`, sem depender da tela, e por isso são testados em qualquer sistema. Descartados: `FastColoredTextBox` (licença LGPLv3, mais exigente que a MIT, e a SignPath pede que a equipe mantenha todo o código que assina), `ScintillaNET` (precisa de DLL nativa) e `RichTextBox` (estraga o desfazer quando colore o texto).
 - **Zoom do Windows:** as medidas passam por `Dpi.Px`, em vez do ajuste automático do Windows Forms, que erra em telas criadas depois da abertura. Os testes de tela rodam em 100% e em 150%.
 - **Conexão parada:** fecha depois de 10 minutos. A próxima execução reconecta sozinha.
 - **Início:** se o .NET Framework instalado for menor que 4.6.2, mostrar mensagem clara em vez de quebrar.
 - **Projeto:** formato SDK (`Microsoft.NET.Sdk`, `net462`), com `GenerateSupportedRuntime` e `AutoGenerateBindingRedirects` em `false`, para não gerar `.config` ao lado do `.exe`. Referencie `System.Windows.Forms` com `<Reference>`, em vez de `UseWindowsForms`. Essa combinação foi testada e compila em Linux com o SDK 8; o projeto usa o SDK 10, porque o suporte do 8 acabou em 10/11/2026. Manifesto com `asInvoker` e suporte a DPI.
 - **Conexões salvas:** `%APPDATA%\Querion\conexoes.json`, com a senha protegida por DPAPI (`CurrentUser`) e amarrada ao servidor e ao usuário: trocar um deles no arquivo ou na tela invalida a senha. O leitor de JSON é próprio e pequeno, porque os do .NET Framework demoram a carregar na abertura.
+
+## Criptografia da conexão
+
+O fluxo "Servidores recentes" do GitHub Actions instala o SQL Server 2022 e o 2025 e testa cada situação. Quem confirma a criptografia é o servidor (`sys.dm_exec_connections`).
+
+| Servidor | O que o Querion faz |
+|---|---|
+| Certificado criado pelo próprio servidor (padrão) | Avisa que não confirmou a identidade. Com "Conectar mesmo assim", conecta criptografado. É o "Confiar no certificado do servidor" do SSMS |
+| Criptografia obrigatória (`Force Encryption`) | Igual |
+| Certificado de autoridade em que o Windows confia | Conecta criptografado, sem pergunta |
+| Só aceita Strict (`Force Strict Encryption`) | **Não conecta.** Explica o motivo |
+
+O modo Strict só existe no `Microsoft.Data.SqlClient`, uma dependência nova com DLL nativa, que não cabe em um `.exe` só sem extrair arquivo para o disco. Reavalie se um cliente exigir.
 
 ## Assinatura
 
