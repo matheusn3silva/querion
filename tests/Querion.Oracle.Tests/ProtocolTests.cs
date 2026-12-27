@@ -33,10 +33,13 @@ public sealed class ProtocolTests
     [DataRow("//servidor-exemplo/VENDAS", "servidor-exemplo", 1521, "VENDAS")]
     [DataRow("[::1]:1522/VENDAS", "::1", 1522, "VENDAS")]
     [DataRow("::1", "::1", 1521, "")]
-    public void Entende_o_servidor(string text, string host, int port, string service)
+    [DataRow("tcps://servidor-exemplo", "servidor-exemplo", 2484, "", true)]
+    [DataRow("TCPS://servidor-exemplo:1522/VENDAS", "servidor-exemplo", 1522, "VENDAS", true)]
+    [DataRow("servidor-exemplo:2484", "servidor-exemplo", 2484, "", true)]
+    public void Entende_o_servidor(string text, string host, int port, string service, bool usesTls = false)
     {
-        OraOptions.ParseServer(text, out var actualHost, out var actualPort, out var actualService);
-        Assert.AreEqual((host, port, service), (actualHost, actualPort, actualService));
+        var actualTls = OraOptions.ParseServer(text, out var actualHost, out var actualPort, out var actualService);
+        Assert.AreEqual((host, port, service, usesTls), (actualHost, actualPort, actualService, actualTls));
     }
 
     [TestMethod]

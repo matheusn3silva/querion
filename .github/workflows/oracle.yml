@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/oracle.yml
       - scripts/ligar-oracle.ps1
+      - scripts/rede-oracle.sh
       - scripts/medir.ps1
       - src/Querion.Core/**
       - src/Querion.Oracle/**
@@ -26,13 +27,21 @@ env:
 
 jobs:
   # Da versão mais antiga que ainda aparece em clientes até a mais nova. Aqui não há telas, só a conversa com o banco.
+  # Cada uma roda como vem de fábrica, com a criptografia da Oracle. Os outros jeitos de conectar vão em paralelo.
   oracle:
-    name: Oracle ${{ matrix.versao }}
+    name: Oracle ${{ matrix.versao }}${{ matrix.rede != 'fabrica' && format(' ({0})', matrix.rede) || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        versao: ['11', '18', '21', '23']
+        rede: [fabrica, recusada, tcps]
+        exclude:
+          # O Oracle 11 gratuito não tem TCPS.
+          - { versao: '11', rede: tcps }
+          - { versao: '18', rede: recusada }
+          - { versao: '21', rede: recusada }
         include:
           - versao: '11'
             imagem: gvenzl/oracle-xe:11-slim-faststart
@@ -47,17 +56,19 @@ jobs:
             imagem: gvenzl/oracle-free:23-slim-faststart
             servico: FREEPDB1
     env:
-      QUERION_ORACLE: 127.0.0.1:1521/${{ matrix.servico }}
+      QUERION_ORACLE: ${{ matrix.rede == 'tcps' && 'tcps://127.0.0.1:2484' || '127.0.0.1:1521' }}/${{ matrix.servico }}
       QUERION_ORACLE_SENHA: exemplo
       QUERION_EXIGE_ORACLE: 'true'
       IMAGEM: ${{ matrix.imagem }}
+      SERVICO: ${{ matrix.servico }}
+      REDE: ${{ matrix.rede }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Ligar o Oracle
-        run: docker run -d --name oracle -p 127.0.0.1:1521:1521 -e ORACLE_PASSWORD="$QUERION_ORACLE_SENHA" "$IMAGEM"
+        run: docker run -d --name oracle -p 127.0.0.1:1521:1521 -p 127.0.0.1:2484:2484 -e ORACLE_PASSWORD="$QUERION_ORACLE_SENHA" "$IMAGEM"
 
       - name: Compilar
         run: dotnet build tests/Querion.Oracle.Tests -c Release
@@ -65,7 +76,16 @@ jobs:
       - name: Testar
         run: |
           timeout 300 sh -c 'until docker exec oracle healthcheck.sh; do sleep 2; done'
-          dotnet test tests/Querion.Oracle.Tests -c Release --no-build --logger "console;verbosity=detailed" -- MSTest.TestTimeout=60000
+          if [ "$REDE" != fabrica ]; then ./scripts/rede-oracle.sh "$REDE"; fi
+          QUERION_ORACLE_REDE="$REDE" dotnet test tests/Querion.Oracle.Tests -c Release --no-build --logger "console;verbosity=detailed" -- MSTest.TestTimeout=60000
+
+      # O servidor exige a criptografia da Oracle, só o formato mais novo dela ou, no TCPS, um certificado de quem conecta.
+      - name: Testar o servidor mais exigente
+        if: matrix.rede != 'recusada' || matrix.versao == '23'
+        run: |
+          modo=${{ matrix.rede == 'tcps' && 'carteira' || matrix.rede == 'recusada' && 'atualizada' || 'exigida' }}
+          ./scripts/rede-oracle.sh "$modo"
+          QUERION_ORACLE_REDE="$modo" dotnet test tests/Querion.Oracle.Tests -c Release --no-build --logger "console;verbosity=detailed" --filter "ClassName~NetworkTests" -- MSTest.TestTimeout=60000
 
       - name: Mostrar o registro do servidor
         if: failure()

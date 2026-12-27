@@ -231,7 +231,7 @@ public sealed class ServerTests : OracleTest
         const string password = "s'enha çã€ \\ de teste";
         TestServer.Drop("USER \"Usuário Exemplo\" CASCADE");
         TestServer.Execute($"CREATE USER \"Usuário Exemplo\" IDENTIFIED BY \"{password}\"");
-        Assert.AreEqual("Este usuário não tem permissão para conectar", await FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)));
+        Assert.AreEqual("Este usuário não tem permissão para conectar", await TestServer.FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)));
         TestServer.Execute("GRANT CREATE SESSION TO \"Usuário Exemplo\"");
         using (var session = await TestServer.ConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)))
         {
@@ -241,24 +241,15 @@ public sealed class ServerTests : OracleTest
             TestContext.WriteLine($"{denied.Note!.Title}: {denied.Note.Original}");
         }
 
-        Assert.AreEqual("Usuário ou senha incorretos", await FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", "errada")));
+        Assert.AreEqual("Usuário ou senha incorretos", await TestServer.FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", "errada")));
         TestServer.Execute("ALTER USER \"Usuário Exemplo\" ACCOUNT LOCK");
-        Assert.AreEqual("Este usuário está bloqueado", await FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)));
+        Assert.AreEqual("Este usuário está bloqueado", await TestServer.FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)));
         TestServer.Execute("DROP USER \"Usuário Exemplo\" CASCADE");
     }
 
     [TestMethod]
     public async Task Servico_desconhecido_e_explicado() =>
-        Assert.AreEqual("O servidor não conhece esse serviço", await FailToConnectAsync(TestServer.Settings(service: "nao_existe")));
-
-    [TestMethod]
-    public async Task Fora_deste_computador_avisa_que_nao_ha_criptografia()
-    {
-        Network.TrustsThisComputer = false;
-        Assert.AreEqual("Esta conexão não usa criptografia", await FailToConnectAsync(TestServer.Settings()));
-        using var session = await TestServer.ConnectAsync(TestServer.Settings().AllowingUnencrypted());
-        Assert.AreEqual("1", await TestServer.ReadAsync(session, "SELECT 1 FROM dual"));
-    }
+        Assert.AreEqual("O servidor não conhece esse serviço", await TestServer.FailToConnectAsync(TestServer.Settings(service: "nao_existe")));
 
     [TestMethod]
     public async Task Le_muitas_linhas_em_pouco_tempo()
@@ -272,19 +263,5 @@ public sealed class ServerTests : OracleTest
         Assert.AreEqual(QueryOutcome.Completed, run.Outcome, run.Note?.Original);
         Assert.AreEqual(100_000, run.Results[0].RowCount);
         Assert.IsLessThan(8000, clock.ElapsedMilliseconds);
-    }
-
-    private static async Task<string> FailToConnectAsync(ConnectionSettings settings)
-    {
-        try
-        {
-            using var session = await TestServer.ConnectAsync(settings);
-        }
-        catch (Exception error)
-        {
-            return new OracleProvider().Describe(error, null).Title;
-        }
-
-        throw new AssertFailedException("A conexão deveria falhar.");
     }
 }

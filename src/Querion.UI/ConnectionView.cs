@@ -66,7 +66,7 @@ internal sealed class ConnectionView : Panel
     private readonly NoticePanel notice;
     private readonly Label errorTitle = new() { AutoSize = true, Font = Theme.Fonts.Title, ForeColor = Theme.Danger };
     private readonly Label errorAdvice = new() { AutoSize = true };
-    private readonly Label originalLabel = CreateHint("");
+    private readonly Label originalLabel = CreateHint("Mensagem original");
     private readonly TextBox original = new()
     {
         AccessibleName = "Mensagem original",
@@ -99,7 +99,6 @@ internal sealed class ConnectionView : Panel
 
         var product = provider.Product;
         databaseAccount.Text = $"Usuário do {product.Name}";
-        originalLabel.Text = $"Mensagem original do {product.Name}";
         server.Hint = product.ServerHint;
         databaseLabel.Text = database.Box.AccessibleName = product.DatabaseField;
         database.Hint = product.DatabaseHint;

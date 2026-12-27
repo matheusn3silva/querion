@@ -13,7 +13,7 @@ namespace Querion.Oracle.Tests;
 /// </summary>
 internal sealed class Relay : IDisposable
 {
-    private const int MaximumMessages = 14;
+    private const int MaximumMessages = 20;
     private const int MaximumShown = 1200;
 
     private static readonly TimeSpan IdleLimit = TimeSpan.FromSeconds(20);

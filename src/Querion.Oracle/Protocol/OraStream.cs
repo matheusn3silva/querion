@@ -55,6 +55,9 @@ internal sealed class OraStream(Stream stream) : IDisposable
     /// <summary>Tipo do pacote que está sendo lido.</summary>
     public OraPacket Packet { get; private set; }
 
+    /// <summary>Opções do pacote que está sendo lido.</summary>
+    public byte PacketFlags { get; private set; }
+
     /// <summary>Do Oracle 12 em diante, o tamanho do pacote ocupa quatro bytes, e não dois.</summary>
     public bool HasLongHeaders { get; set; }
 
@@ -63,6 +66,9 @@ internal sealed class OraStream(Stream stream) : IDisposable
 
     /// <summary>Maior pacote que os dois lados aceitam.</summary>
     public int PacketSize { get; set; } = OraCapabilities.PacketSize;
+
+    /// <summary>Protege os pacotes de dados, se o servidor aceitou.</summary>
+    public OraCipher? Cipher { get; set; }
 
     public OraStream WriteByte(int value)
     {
@@ -139,7 +145,7 @@ internal sealed class OraStream(Stream stream) : IDisposable
         var content = output.GetBuffer();
         try
         {
-            var header = type == OraPacket.Data ? DataHeaderLength : HeaderLength;
+            var header = type == OraPacket.Data ? DataHeaderLength + (Cipher?.Overhead ?? 0) : HeaderLength;
             for (var start = 0; start < length;)
             {
                 var size = Math.Min(length - start, PacketSize - header);
@@ -171,6 +177,7 @@ internal sealed class OraStream(Stream stream) : IDisposable
             if (length is < HeaderLength or > MaximumPacket) throw OraConnectionException.NotOracle();
 
             Packet = (OraPacket)header[4];
+            PacketFlags = header[5];
             position = 0;
             end = length - HeaderLength;
             if (input.Length < end) input = new byte[end];
@@ -180,14 +187,18 @@ internal sealed class OraStream(Stream stream) : IDisposable
         }
         while (Packet == OraPacket.Control);
 
+        if (Packet != OraPacket.Data) return;
+
         // Depois do cabeçalho de um pacote de dados, há dois bytes de opções.
-        if (Packet == OraPacket.Data) position = 2;
+        position = 2;
+        if (Cipher is not null && end > position + 1) end = position + Cipher.Unprotect(input, position, end - position);
     }
 
     /// <summary>O servidor parou no meio. Combina com ele o recomeço e para no começo da explicação.</summary>
     public void Restart()
     {
         SendMarker(ResetMarker);
+        Cipher?.Restart();
         while (Packet != OraPacket.Marker || end < 3 || input[2] != ResetMarker) ReadPacket();
         while (Packet == OraPacket.Marker) ReadPacket();
     }
@@ -279,13 +290,24 @@ internal sealed class OraStream(Stream stream) : IDisposable
     /// <summary>Texto com o tamanho duas vezes.</summary>
     public string ReadSizedText() => ReadSizedBytes() is { } value ? Encoding.GetString(value) : "";
 
-    public void Dispose() => stream.Dispose();
+    public void Dispose()
+    {
+        Cipher?.Dispose();
+        stream.Dispose();
+    }
 
     private void SendMarker(byte marker) => SendPacket(OraPacket.Marker, 0, [1, 0, marker], 0, 3);
 
     private void SendPacket(OraPacket type, byte flags, byte[] content, int start, int size)
     {
         var header = type == OraPacket.Data ? DataHeaderLength : HeaderLength;
+        if (type == OraPacket.Data && Cipher is not null)
+        {
+            content = Cipher.Protect(content, start, size);
+            start = 0;
+            size = content.Length;
+        }
+
         var packet = new byte[header + size];
         var length = packet.Length;
         if (HasLongHeaders)
