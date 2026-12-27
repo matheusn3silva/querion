@@ -104,7 +104,7 @@ internal sealed class ScriptRunner(QueryRun run, DbConnection connection, Script
             {
                 row[i] = ReadCell(reader, i);
                 bytes += SizeOf(row[i]);
-                if (result.HasCutValue || !MayBeCut(row[i])) continue;
+                if (result.HasCutValue || !(MayBeCut(row[i]) || reader is ICutsValues { HasCutValue: true })) continue;
 
                 result.HasCutValue = true;
                 run.AddMessage("Há valores com mais de 1 MB. Eles foram cortados nesse tamanho.");

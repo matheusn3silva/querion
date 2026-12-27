@@ -287,7 +287,7 @@ public sealed class ConfirmationDbTests
 
     private static QueryRun Start(DatabaseSession session, string script)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         Assert.IsNull(plan.Problem, plan.Problem?.Title);
         plan.Authorize();
         return session.Start(plan, 1000);

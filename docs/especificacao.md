@@ -1,4 +1,6 @@
-# Especificação: Querion para SQL Server, versão 1.0
+# Especificação do Querion
+
+Descreve a versão para SQL Server. O que muda no PostgreSQL está em [uma seção própria](#o-que-muda-no-postgresql).
 
 ## Para que serve
 
@@ -106,6 +108,25 @@ Para a confirmação dizer a verdade:
 Uma procedure com `COMMIT` próprio pode gravar antes da confirmação. O aviso de `EXEC` precisa dizer isso. Se a transação do programa não existir mais no fim da execução, mostre que os dados podem já ter sido gravados, em vez da faixa de confirmação.
 
 > Esse filtro evita **acidentes**. Ele não é barreira contra quem quer burlar: uma procedure pode apagar qualquer coisa. A proteção de verdade é a permissão do usuário no banco.
+
+## O que muda no PostgreSQL
+
+As telas, os atalhos, as abas e o fluxo de confirmação são os mesmos.
+
+| Assunto | No PostgreSQL |
+|---|---|
+| Login | Só usuário e senha do PostgreSQL |
+| Servidor | Aceita porta, como `servidor-exemplo:5433`. Sem ela, usa 5432. Sem banco, abre o `postgres` |
+| Servidor sem criptografia | Avisa, com **Cancelar** (padrão) e **Conectar mesmo assim**. Se ele pedir a senha aberta, não conecta |
+| Separação dos comandos | Ponto e vírgula, em vez de `GO`. Cada comando é enviado sozinho, e se um falhar os seguintes não rodam |
+| `SELECT` que altera dados | O servidor recusa. A tela explica e oferece **Executar com confirmação** |
+| `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` | Sempre bloqueados: quem abre e grava é o programa |
+| `CALL`, `DO` e `EXECUTE` | Avisa que não dá para prever o efeito; depois, o fluxo normal. Uma procedure com `COMMIT` dá erro e nada é gravado |
+| Tabela temporária, `SELECT INTO` e `COPY` | Bloqueados |
+| `SET search_path` | Executa direto. Se a conexão cair, o próximo script é recusado, porque o esquema escolhido se perdeu |
+| Outros `SET` | Aviso e fluxo normal |
+| Comandos do `psql`, como `\d` | Recusados, com explicação |
+| Conexões salvas | Arquivo separado do SQL Server |
 
 ## Critérios de aceite
 

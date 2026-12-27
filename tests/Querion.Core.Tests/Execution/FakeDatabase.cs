@@ -9,12 +9,15 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Querion.Core.Execution;
+using Querion.Core.Sql;
 
 namespace Querion.Core.Tests.Execution;
 
 /// <summary>Banco de mentira: cada teste decide o que cada comando devolve.</summary>
 internal sealed class FakeDatabase : IDatabaseProvider
 {
+    public DatabaseProduct Product { get; set; } = new("SQL Server", TSqlDialect.Instance, "conexoes.json", acceptsWindowsAccount: true);
+
     public Func<string, CancellationToken, Task<DbDataReader>> Execute { get; set; } = (_, _) => Task.FromResult(Table(1));
 
     /// <summary>Se definido, vale no lugar de Execute e diz em qual conexão o comando chegou.</summary>
@@ -32,6 +35,9 @@ internal sealed class FakeDatabase : IDatabaseProvider
     /// <summary>Se definido, a confirmação falha com este erro.</summary>
     public Exception CommitError { get; set; }
 
+    /// <summary>O servidor responde que não gravou.</summary>
+    public bool IsCommitRefused { get; set; }
+
     /// <summary>Se definido, desfazer falha com este erro.</summary>
     public Exception RollbackError { get; set; }
 
@@ -43,9 +49,13 @@ internal sealed class FakeDatabase : IDatabaseProvider
         return table.CreateDataReader();
     }
 
+    /// <summary>Envia um aviso do servidor pela conexão mais nova, como um PRINT.</summary>
+    public Action<string> SendMessage { get; private set; }
+
     public Task<DbConnection> OpenAsync(ConnectionSettings settings, string database, Action<string> onMessage, CancellationToken token)
     {
         if (ConnectionError is not null) throw ConnectionError;
+        SendMessage = onMessage;
         var connection = new FakeConnection(this) { Settings = settings };
         Connections.Add(connection);
         return Task.FromResult<DbConnection>(connection);
@@ -78,12 +88,12 @@ internal sealed class FakeDatabase : IDatabaseProvider
         return Task.CompletedTask;
     }
 
-    public Task CommitAsync(DbConnection connection, CancellationToken token)
+    public Task<bool> CommitAsync(DbConnection connection, CancellationToken token)
     {
         var fake = Log(connection, "[GRAVA]");
         if (CommitError is not null) throw CommitError;
         fake.HasTransaction = false;
-        return Task.CompletedTask;
+        return Task.FromResult(!IsCommitRefused);
     }
 
     public Task RollbackAsync(DbConnection connection, CancellationToken token)

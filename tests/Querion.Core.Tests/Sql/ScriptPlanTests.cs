@@ -15,7 +15,7 @@ public sealed class ScriptPlanTests
     [DataRow("USE Vendas\nGO\nSET NOCOUNT ON\nSELECT * FROM Pedidos")]
     public void Consulta_executa_direto(string script)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         Assert.IsNull(plan.Problem);
         Assert.AreEqual(ScriptMode.ReadOnly, plan.Mode);
         Assert.IsTrue(plan.IsAuthorized);
@@ -28,7 +28,7 @@ public sealed class ScriptPlanTests
     [DataRow("SELECT * FROM Pedidos USE Financeiro")]
     public void Tabela_temporaria_executa_direto(string script)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         Assert.IsNull(plan.Problem);
         Assert.AreEqual(ScriptMode.Direct, plan.Mode);
         Assert.IsTrue(plan.IsAuthorized);
@@ -49,7 +49,7 @@ public sealed class ScriptPlanTests
     [DataRow("USE Vendas\nGO\nSET NOCOUNT ON\nDECLARE @id int = 1\nUPDATE Pedidos SET a = 1 WHERE Id = @id")]
     public void Alteracao_previsivel_pede_so_a_confirmacao(string script)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         Assert.IsNull(plan.Problem, plan.Problem?.Title);
         Assert.AreEqual(ScriptMode.Transaction, plan.Mode);
         Assert.IsTrue(plan.IsPredictable);
@@ -64,7 +64,7 @@ public sealed class ScriptPlanTests
     [DataRow("CREATE TABLE #x (a int)\nCREATE TABLE x (a int)", "CREATE TABLE", 2)]
     public void Estrutura_e_bloqueada(string script, string command, int line)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         StringAssert.StartsWith(plan.Problem!.Title, command + " está bloqueado");
         Assert.AreEqual(line, plan.Problem.Line);
     }
@@ -78,7 +78,7 @@ public sealed class ScriptPlanTests
     [DataRow("COMMIT BEGIN TRAN")]
     [DataRow("IF @@TRANCOUNT > 0 COMMIT")]
     public void COMMIT_sem_BEGIN_TRAN_gravaria_sem_confirmacao(string script) =>
-        StringAssert.StartsWith(ScriptPlan.Create(script, 1).Problem!.Title, "COMMIT sem");
+        StringAssert.StartsWith(TSqlDialect.Instance.CreatePlan(script, 1).Problem!.Title, "COMMIT sem");
 
     /// <summary>O programa abre um nível de transação para cada um. Contar a menos gravaria sem confirmação.</summary>
     [TestMethod]
@@ -89,7 +89,7 @@ public sealed class ScriptPlanTests
     [DataRow("BEGIN TRAN\nGO 4\nBEGIN TRAN COMMIT COMMIT\nGO 4\nBEGIN TRAN COMMIT", 9)]
     public void Conta_cada_COMMIT_que_pode_rodar(string script, int commits)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         Assert.IsNull(plan.Problem, plan.Problem?.Title);
         Assert.AreEqual(commits, plan.Commits);
     }
@@ -98,7 +98,7 @@ public sealed class ScriptPlanTests
     [DataRow("BEGIN TRAN COMMIT\nGO 2147483647")]
     [DataRow("BEGIN TRAN\nGO 2147483647\nCOMMIT\nGO 2147483647")]
     public void COMMIT_repetido_demais_e_bloqueado(string script) =>
-        StringAssert.Contains(ScriptPlan.Create(script, 1).Problem!.Title, "vezes demais");
+        StringAssert.Contains(TSqlDialect.Instance.CreatePlan(script, 1).Problem!.Title, "vezes demais");
 
     [TestMethod]
     [DataRow("ROLLBACK UPDATE Pedidos SET a = 1 WHERE Id = 1")]
@@ -110,14 +110,14 @@ public sealed class ScriptPlanTests
     [DataRow("SAVE TRAN p ROLLBACK TRAN P DELETE Pedidos WHERE Id = 1")]
     [DataRow("DELETE Pedidos WHERE Id = 1 ROLLBACK\nGO 2")]
     public void Alteracao_depois_de_ROLLBACK_seria_gravada_direto(string script) =>
-        StringAssert.Contains(ScriptPlan.Create(script, 1).Problem!.Title, "depois de um ROLLBACK");
+        StringAssert.Contains(TSqlDialect.Instance.CreatePlan(script, 1).Problem!.Title, "depois de um ROLLBACK");
 
     [TestMethod]
     [DataRow("BEGIN TRAN WHILE 1 = 1 BEGIN DELETE Pedidos WHERE Id = 1 COMMIT END")]
     [DataRow("BEGIN TRAN volta: DELETE Pedidos WHERE Id = 1 COMMIT GOTO volta")]
     [DataRow("WHILE 1 = 1 ROLLBACK")]
     public void Transacao_em_repeticao_e_bloqueada(string script) =>
-        StringAssert.Contains(ScriptPlan.Create(script, 1).Problem!.Title, "repetição");
+        StringAssert.Contains(TSqlDialect.Instance.CreatePlan(script, 1).Problem!.Title, "repetição");
 
     [TestMethod]
     [DataRow("BEGIN TRY BEGIN TRAN DELETE Pedidos WHERE Id = 1 COMMIT END TRY BEGIN CATCH IF @@TRANCOUNT > 0 ROLLBACK; THROW; END CATCH")]
@@ -125,7 +125,7 @@ public sealed class ScriptPlanTests
     [DataRow("BEGIN TRAN DELETE Pedidos WHERE Id = 1 IF @@ROWCOUNT > 1 BEGIN ROLLBACK PRINT 'x' RETURN END COMMIT")]
     public void Scripts_comuns_com_tratamento_de_erro_so_avisam(string script)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         Assert.IsNull(plan.Problem, plan.Problem?.Title);
         Assert.IsFalse(plan.IsAuthorized);
         Assert.IsFalse(plan.IsPredictable);
@@ -134,7 +134,7 @@ public sealed class ScriptPlanTests
     [TestMethod]
     public void Falta_de_WHERE_exige_autorizacao()
     {
-        var plan = ScriptPlan.Create("UPDATE Produtos SET Preco = 1\nDELETE c FROM Clientes c\nDELETE Pedidos WHERE Id = 1", 10);
+        var plan = TSqlDialect.Instance.CreatePlan("UPDATE Produtos SET Preco = 1\nDELETE c FROM Clientes c\nDELETE Pedidos WHERE Id = 1", 10);
         Assert.IsFalse(plan.IsAuthorized);
         CollectionAssert.AreEqual(
             new[] { "UPDATE Produtos 10", "DELETE Clientes 11" },
@@ -152,7 +152,7 @@ public sealed class ScriptPlanTests
     [DataRow("SELECT 'sem fim", "'sem fim")]
     public void Efeito_imprevisivel_exige_autorizacao(string script, string command)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         Assert.IsNull(plan.Problem);
         Assert.IsFalse(plan.IsAuthorized);
         Assert.IsFalse(plan.IsPredictable);
@@ -166,7 +166,7 @@ public sealed class ScriptPlanTests
     [DataRow("UPDATE Pedidos SET a = 1 WHERE Id = 1 DELETE Clientes WHERE Id = 2", null)]
     [DataRow("INSERT #x VALUES (1) DELETE Clientes WHERE Id = 2", "Clientes")]
     public void Diz_a_tabela_quando_e_uma_so(string script, string? table) =>
-        Assert.AreEqual(table, ScriptPlan.Create(script, 1).Table);
+        Assert.AreEqual(table, TSqlDialect.Instance.CreatePlan(script, 1).Table);
 
     /// <summary>A tela mostra este texto antes de gravar. Citar o banco errado levaria a confirmar no lugar errado.</summary>
     [TestMethod]
@@ -185,7 +185,7 @@ public sealed class ScriptPlanTests
     [DataRow("IF @@SERVERNAME = 'x' USE Financeiro DELETE Contas WHERE Id = 1", "Financeiro ou outro que o script escolher")]
     [DataRow("DELETE Contas WHERE Id = 1 USE Financeiro\nGO 2", "Vendas ou outro que o script escolher")]
     public void Diz_em_qual_banco_altera(string script, string place) =>
-        Assert.AreEqual(place, ScriptPlan.Create(script, 1).DescribeDatabases("Vendas"));
+        Assert.AreEqual(place, TSqlDialect.Instance.CreatePlan(script, 1).DescribeDatabases("Vendas"));
 
     [TestMethod]
     [DataRow("SET NOCOUNT ON", "SET NOCOUNT OFF")]
@@ -193,12 +193,12 @@ public sealed class ScriptPlanTests
     [DataRow("SET NOCOUNT ON SELECT 1 SET NOCOUNT OFF SELECT 'SET NOCOUNT ON' SET NOCOUNT ON", "SET NOCOUNT OFF SELECT 1 SET NOCOUNT OFF SELECT 'SET NOCOUNT ON' SET NOCOUNT OFF")]
     [DataRow("SET NOCOUNT ON;WITH x AS (SELECT 1 a FROM b JOIN c ON b.i = c.i) DELETE x WHERE a = 1", "SET NOCOUNT OFF;WITH x AS (SELECT 1 a FROM b JOIN c ON b.i = c.i) DELETE x WHERE a = 1")]
     public void SET_NOCOUNT_nao_esconde_as_linhas(string script, string sent) =>
-        Assert.AreEqual(sent, ScriptPlan.Create(script, 1).Batches.Single().Text);
+        Assert.AreEqual(sent, TSqlDialect.Instance.CreatePlan(script, 1).Batches.Single().Text);
 
     [TestMethod]
     [DataRow("")]
     [DataRow("-- só comentário")]
     [DataRow("GO")]
     public void Sem_comando_nao_ha_o_que_executar(string script) =>
-        Assert.IsNotNull(ScriptPlan.Create(script, 1).Problem);
+        Assert.IsNotNull(TSqlDialect.Instance.CreatePlan(script, 1).Problem);
 }

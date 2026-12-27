@@ -70,6 +70,14 @@ Leia o CLAUDE.md e a pasta docs. Execute a fase 4 de docs/fases.md. Faça uma re
 
 **Pronto quando:** o `.exe` roda em um servidor sem SSMS e, se assinado, as propriedades do arquivo mostram o editor.
 
-## Fase 5: Oracle e PostgreSQL
+## Fase 5: PostgreSQL
 
-Comece por uma decisão, não por código: leia "Oracle e PostgreSQL" em `docs/arquitetura.md`. A comparação está pronta, e falta o dono escolher. Depois, um `.exe` por vez.
+- Driver próprio, sem dependência nova; os motivos estão em "PostgreSQL", em `docs/arquitetura.md`
+- Mesmo fluxo de confirmação, com as garantias do próprio servidor
+- Release `postgres-v1.0.0`
+
+**Pronto quando:** os testes provam que nada é gravado sem confirmação e o dono usa o `.exe` em um Windows real.
+
+## Fase 6: Oracle
+
+Comece por uma decisão, não por código: leia "Oracle" em `docs/arquitetura.md`. A comparação está pronta, e falta o dono escolher.

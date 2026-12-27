@@ -8,7 +8,8 @@ internal sealed class ConnectionSettings(
     string? database = null,
     string? user = null,
     SecureString? password = null,
-    bool trustsAnyCertificate = false)
+    bool trustsAnyCertificate = false,
+    bool allowsUnencrypted = false)
 {
     public string Server { get; } = server;
 
@@ -23,5 +24,10 @@ internal sealed class ConnectionSettings(
     /// <summary>O usuário escolheu "Conectar mesmo assim" no aviso de identidade do servidor.</summary>
     public bool TrustsAnyCertificate { get; } = trustsAnyCertificate;
 
-    public ConnectionSettings TrustingAnyCertificate() => new(Server, Database, User, Password, true);
+    /// <summary>O usuário escolheu "Conectar mesmo assim" no aviso de servidor sem criptografia.</summary>
+    public bool AllowsUnencrypted { get; } = allowsUnencrypted;
+
+    public ConnectionSettings TrustingAnyCertificate() => new(Server, Database, User, Password, true, AllowsUnencrypted);
+
+    public ConnectionSettings AllowingUnencrypted() => new(Server, Database, User, Password, TrustsAnyCertificate, true);
 }

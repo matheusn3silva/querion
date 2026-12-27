@@ -1,10 +1,10 @@
 name: Release
 
-# Uma tag sqlserver-vX.Y.Z publica a versão.
+# Uma tag sqlserver-vX.Y.Z ou postgres-vX.Y.Z publica a versão daquele programa.
 # Nos outros casos é um ensaio: faz tudo, menos publicar.
 on:
   push:
-    tags: ['sqlserver-v*']
+    tags: ['sqlserver-v*', 'postgres-v*']
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       versao: ${{ steps.versao.outputs.versao }}
+      produto: ${{ steps.versao.outputs.produto }}
+      arquivo: ${{ steps.versao.outputs.arquivo }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,24 +31,32 @@ jobs:
       - name: Conferir a tag
         id: versao
         run: |
-          if [ "$GITHUB_REF_TYPE" != tag ]; then
-            echo "versao=0.0.0" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! [[ "$GITHUB_REF_NAME" =~ ^sqlserver-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::Tag fora do formato sqlserver-vX.Y.Z: $GITHUB_REF_NAME"
+          # O ensaio monta o programa mais novo.
+          tag="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then tag=postgres-v0.0.0; fi
+          if ! [[ "$tag" =~ ^(sqlserver|postgres)-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag fora do formato sqlserver-vX.Y.Z ou postgres-vX.Y.Z: $tag"
             exit 1
           fi
-          versao="${BASH_REMATCH[1]}"
+          versao="${BASH_REMATCH[2]}"
+          case "${BASH_REMATCH[1]}" in
+            sqlserver) produto='SQL Server'; arquivo=Querion-SqlServer.exe ;;
+            postgres) produto=PostgreSQL; arquivo=Querion-PostgreSQL.exe ;;
+          esac
+          {
+            echo "versao=$versao"
+            echo "produto=$produto"
+            echo "arquivo=$arquivo"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then exit 0; fi
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::A tag precisa apontar para um commit da main."
             exit 1
           fi
-          if ! head -n 1 "docs/releases/$GITHUB_REF_NAME.md" | grep -qxF "## Querion para SQL Server $versao"; then
+          if ! head -n 1 "docs/releases/$GITHUB_REF_NAME.md" | grep -qxF "## Querion para $produto $versao"; then
             echo "::error::Falta docs/releases/$GITHUB_REF_NAME.md, ou o título dele não é da versão $versao."
             exit 1
           fi
-          echo "versao=$versao" >> "$GITHUB_OUTPUT"
 
   compilar:
     needs: preparar
@@ -58,6 +68,9 @@ jobs:
     needs: [preparar, compilar]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      PRODUTO: ${{ needs.preparar.outputs.produto }}
+      ARQUIVO: ${{ needs.preparar.outputs.arquivo }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,7 +78,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Querion-SqlServer.exe
+          name: ${{ needs.preparar.outputs.arquivo }}
           path: release
 
       - name: Montar o texto com o SHA-256
@@ -73,9 +86,9 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             cp "docs/releases/$GITHUB_REF_NAME.md" release/notas.md
           else
-            printf '## Querion para SQL Server 0.0.0\n\nEnsaio: nada foi publicado.\n' > release/notas.md
+            printf '## Querion para %s 0.0.0\n\nEnsaio: nada foi publicado.\n' "$PRODUTO" > release/notas.md
           fi
-          hash=$(sha256sum release/Querion-SqlServer.exe | cut -d ' ' -f 1)
+          hash=$(sha256sum "release/$ARQUIVO" | cut -d ' ' -f 1)
           printf '\nSHA-256: %s\n' "$hash" >> release/notas.md
           cat release/notas.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -103,12 +116,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSAO: ${{ needs.preparar.outputs.versao }}
+          PRODUTO: ${{ needs.preparar.outputs.produto }}
+          ARQUIVO: ${{ needs.preparar.outputs.arquivo }}
         run: |
+          # "Latest" é um só no repositório, e o link do README conta com ele para o SQL Server.
           opcoes=()
+          if [ "$PRODUTO" != 'SQL Server' ]; then opcoes+=(--latest=false); fi
           # Versões 0.x saem como pré-lançamento.
           if [[ "$VERSAO" == 0.* ]]; then opcoes+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" release/Querion-SqlServer.exe \
+          gh release create "$GITHUB_REF_NAME" "release/$ARQUIVO" \
             --verify-tag \
-            --title "Querion para SQL Server $VERSAO" \
+            --title "Querion para $PRODUTO $VERSAO" \
             --notes-file release/notas.md \
             "${opcoes[@]}"

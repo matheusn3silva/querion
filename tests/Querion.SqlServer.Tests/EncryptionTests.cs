@@ -122,7 +122,7 @@ public sealed class EncryptionTests
 
     private static async Task<QueryRun> RunAsync(DatabaseSession session, string script)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         Assert.IsNull(plan.Problem, plan.Problem?.Title);
         plan.Authorize();
         var run = session.Start(plan, 1000);

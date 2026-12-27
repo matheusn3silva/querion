@@ -32,7 +32,7 @@ internal enum SqlStatementKind
 
 internal sealed class SqlStatement(
     SqlStatementKind kind, string command, int position, bool missingWhere = false, string? name = null, string? database = null,
-    int namePosition = -1)
+    int namePosition = -1, bool hidesRows = false)
 {
     public SqlStatementKind Kind { get; } = kind;
 
@@ -55,6 +55,9 @@ internal sealed class SqlStatement(
 
     /// <summary>Banco escrito no nome da tabela, como em Vendas.dbo.Pedidos, ou nulo.</summary>
     public string? Database { get; } = database;
+
+    /// <summary>O servidor não conta as linhas desta alteração, porque ela está dentro de outro comando.</summary>
+    public bool HidesRows { get; } = hidesRows;
 }
 
 /// <summary>

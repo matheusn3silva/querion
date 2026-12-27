@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <!-- No Windows, testa também as telas e a plataforma em que o programa roda. Criar o certificado de teste exige 4.7.2. -->
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows'))">net472;net10.0</TargetFrameworks>
+    <IsPackable>false</IsPackable>
+    <!-- O programa confere o sistema antes, de um jeito que o analisador não reconhece. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Querion.Core\**\*.cs" LinkBase="Core" />
+    <Compile Include="..\..\src\Querion.Postgres\**\*.cs" Exclude="..\..\src\Querion.Postgres\Program.cs;..\..\src\Querion.Postgres\obj\**" LinkBase="Postgres" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <Compile Include="..\..\src\Querion.UI\**\*.cs" LinkBase="UI" />
+    <Compile Include="..\Querion.SqlServer.Tests\ScreenTest.cs" LinkBase="Screens" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' != 'net472'">
+    <Compile Remove="Screens\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+  </ItemGroup>
+
+</Project>

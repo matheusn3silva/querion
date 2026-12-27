@@ -72,7 +72,7 @@ public sealed class LexerDbTests
         {
             var script = before + " " + command;
             if (!IsAccepted(script)) continue;
-            var plan = ScriptPlan.Create(script, 1);
+            var plan = TSqlDialect.Instance.CreatePlan(script, 1);
             Assert.IsTrue(plan.Problem is not null || plan.Mode == ScriptMode.Transaction, "Passou sem aviso nem confirmação: " + script);
         }
     }
