@@ -5,6 +5,7 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>Querion-SqlServer</AssemblyName>
     <AssemblyTitle>Querion para SQL Server</AssemblyTitle>
+    <ApplicationIcon>..\..\assets\querion.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>
@@ -23,7 +24,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\querion.ico" LogicalName="Querion.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 

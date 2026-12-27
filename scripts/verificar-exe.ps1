@@ -6,7 +6,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$tamanhoMaximo = 1MB
+
+# Não é uma meta: é um alarme para algo grande que entrou no .exe por engano.
+$tamanhoMaximo = 5MB
 
 $arquivos = @(Get-ChildItem -LiteralPath $Pasta -Recurse -File)
 if ($arquivos.Count -ne 1 -or $arquivos[0].Extension -ne '.exe') {

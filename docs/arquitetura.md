@@ -41,8 +41,9 @@ querion/
 ├── src/
 │   ├── Querion.Core/          só código, sem projeto: lógica sem tela e sem banco específico
 │   │   ├── Sql/               leitor de SQL, separador de GO, classificador
-│   │   ├── Execution/         execução, cancelamento, transação, limite de linhas
-│   │   ├── Profiles/          conexões salvas e DPAPI
+│   │   ├── Editing/           texto do editor, cursor e desfazer
+│   │   ├── Execution/         execução, cancelamento, transação, limite de linhas, CSV
+│   │   ├── Profiles/          conexões salvas
 │   │   └── IDatabaseProvider.cs
 │   ├── Querion.UI/            só código, sem projeto: janelas, abas, editor, grade
 │   ├── Querion.SqlServer/     gera Querion-SqlServer.exe
@@ -51,6 +52,7 @@ querion/
 ├── tests/
 │   ├── Querion.Core.Tests/
 │   └── Querion.SqlServer.Tests/   usa LocalDB, só em Windows
+├── assets/                    ícone
 ├── scripts/                   verificação e medição do .exe
 ├── docs/
 │   └── releases/              texto de cada versão
@@ -76,10 +78,12 @@ querion/
 - **Limite de linhas:** ao atingir o limite, a leitura é cancelada, e isso interrompe também o resto do lote. **Na fase 3, isso não pode acontecer em lote com alteração de dados:** leia até o fim, sem guardar as linhas.
 - **Leitura:** `SqlDataReader` assíncrono, com `DataGridView` em modo virtual e buffer duplo. Nunca use `DataTable.Load` no resultado inteiro.
 - **Escrita:** `SET XACT_ABORT ON` dentro da transação do programa.
-- **Editor:** decidir no início da fase 2 entre um editor próprio e o `FastColoredTextBox`. Ele é C# puro, mas a licença é LGPLv3, mais exigente que a MIT, são cerca de 700 KB de código-fonte e a SignPath pede que a equipe mantenha todo o código que assina. Evite `ScintillaNET`: ele precisa de DLL nativa. O `RichTextBox` comum estraga o desfazer quando colore o texto.
+- **Editor próprio** (`CodeEditor`), que desenha só as linhas visíveis, direto no GDI. Num texto de 890 mil caracteres, cada letra digitada leva cerca de 12 ms. O texto, o cursor e o desfazer ficam em `Core/Editing`, sem depender da tela, e por isso são testados em qualquer sistema. Descartados: `FastColoredTextBox` (licença LGPLv3, mais exigente que a MIT, e a SignPath pede que a equipe mantenha todo o código que assina), `ScintillaNET` (precisa de DLL nativa) e `RichTextBox` (estraga o desfazer quando colore o texto).
+- **Zoom do Windows:** as medidas passam por `Dpi.Px`, em vez do ajuste automático do Windows Forms, que erra em telas criadas depois da abertura. Os testes de tela rodam em 100% e em 150%.
+- **Conexão parada:** fecha depois de 10 minutos. A próxima execução reconecta sozinha.
 - **Início:** se o .NET Framework instalado for menor que 4.6.2, mostrar mensagem clara em vez de quebrar.
 - **Projeto:** formato SDK (`Microsoft.NET.Sdk`, `net462`), com `GenerateSupportedRuntime` e `AutoGenerateBindingRedirects` em `false`, para não gerar `.config` ao lado do `.exe`. Referencie `System.Windows.Forms` com `<Reference>`, em vez de `UseWindowsForms`. Essa combinação foi testada e compila em Linux com o SDK 8; o projeto usa o SDK 10, porque o suporte do 8 acabou em 10/11/2026. Manifesto com `asInvoker` e suporte a DPI.
-- **Conexões salvas:** `%APPDATA%\Querion\conexoes.json`, com a senha protegida por DPAPI (`CurrentUser`).
+- **Conexões salvas:** `%APPDATA%\Querion\conexoes.json`, com a senha protegida por DPAPI (`CurrentUser`) e amarrada ao servidor e ao usuário: trocar um deles no arquivo ou na tela invalida a senha. O leitor de JSON é próprio e pequeno, porque os do .NET Framework demoram a carregar na abertura.
 
 ## Assinatura
 

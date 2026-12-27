@@ -27,17 +27,24 @@ internal sealed class DatabaseSession : IDisposable
     private const int MaximumResults = 100;
 
     private readonly IDatabaseProvider provider;
+    private readonly object gate = new();
     private DbConnection? connection;
     private QueryRun? current;
+    private Task changingDatabase = Task.CompletedTask;
+    private DateTime lastUse = DateTime.UtcNow;
     private volatile bool disposed;
 
     private DatabaseSession(
-        IDatabaseProvider provider, ConnectionSettings settings, DbConnection connection, IReadOnlyList<string> databases)
+        IDatabaseProvider provider,
+        ConnectionSettings settings,
+        DbConnection? connection,
+        string database,
+        IReadOnlyList<string> databases)
     {
         this.provider = provider;
         this.connection = connection;
         Settings = settings;
-        Database = connection.Database;
+        Database = database;
         Databases = databases;
     }
 
@@ -88,7 +95,20 @@ internal sealed class DatabaseSession : IDisposable
             databases = [connection.Database];
         }
 
-        return new DatabaseSession(provider, settings, connection, databases);
+        return new DatabaseSession(provider, settings, connection, connection.Database, databases);
+    }
+
+    /// <summary>Outra sessão com os mesmos dados. Só conecta quando executar algo.</summary>
+    public DatabaseSession Clone() => new(provider, Settings, null, Database, Databases);
+
+    /// <summary>Fecha a conexão parada há mais tempo que o limite. A próxima execução reconecta.</summary>
+    public void CloseIfIdle(TimeSpan limit)
+    {
+        lock (gate)
+        {
+            if (current?.Completion.IsCompleted == false || !changingDatabase.IsCompleted) return;
+            if (DateTime.UtcNow - lastUse >= limit) CloseConnection();
+        }
     }
 
     /// <summary>
@@ -98,12 +118,15 @@ internal sealed class DatabaseSession : IDisposable
     /// <param name="firstLine">Linha do editor em que o script começa, para os erros.</param>
     public QueryRun Start(string script, int firstLine, int rowLimit)
     {
-        if (current?.Outcome == QueryOutcome.Running) throw new InvalidOperationException("Já existe uma execução em andamento.");
+        lock (gate)
+        {
+            if (current?.Outcome == QueryOutcome.Running) throw new InvalidOperationException("Já existe uma execução em andamento.");
 
-        var run = new QueryRun();
-        current = run;
-        run.Completion = Task.Run(() => ExecuteAsync(run, script, firstLine, rowLimit));
-        return run;
+            var run = new QueryRun();
+            current = run;
+            run.Completion = Task.Run(() => ExecuteAsync(run, script, firstLine, rowLimit));
+            return run;
+        }
     }
 
     /// <summary>
@@ -123,14 +146,22 @@ internal sealed class DatabaseSession : IDisposable
         CloseConnection();
     }
 
-    public Task ChangeDatabaseAsync(string database, CancellationToken token) => Task.Run(async () =>
+    public Task ChangeDatabaseAsync(string database, CancellationToken token)
     {
-        var open = await EnsureOpenAsync(_ => { }, token).ConfigureAwait(false);
-        await provider.ChangeDatabaseAsync(open, database, token).ConfigureAwait(false);
-        Database = open.Database;
-    });
+        lock (gate)
+        {
+            changingDatabase = Task.Run(async () =>
+            {
+                var open = await EnsureOpenAsync(_ => { }, token).ConfigureAwait(false);
+                await provider.ChangeDatabaseAsync(open, database, token).ConfigureAwait(false);
+                Database = open.Database;
+                lastUse = DateTime.UtcNow;
+            });
+            return changingDatabase;
+        }
+    }
 
-    public DatabaseError Describe(Exception error) => provider.Describe(error);
+    public DatabaseError Describe(Exception error) => provider.Describe(error, Database);
 
     public void Dispose()
     {
@@ -174,7 +205,7 @@ internal sealed class DatabaseSession : IDisposable
             var batches = BatchSplitter.Split(script);
             if (batches.Count == 0)
             {
-                run.Finish(QueryOutcome.Blocked, "Não há nada para executar.");
+                run.Finish(QueryOutcome.Blocked, new QueryProblem("Não há nada para executar", "Escreva um comando no editor e tente de novo."));
                 return;
             }
 
@@ -208,11 +239,18 @@ internal sealed class DatabaseSession : IDisposable
         }
         catch (Exception error)
         {
-            run.Finish(QueryOutcome.Failed, FormatError(provider.Describe(error), line));
+            var described = Describe(error);
+            run.Finish(
+                QueryOutcome.Failed,
+                new QueryProblem(described.Title, described.Advice, described.Original, line + described.Line - 1));
+        }
+        finally
+        {
+            lastUse = DateTime.UtcNow;
         }
     }
 
-    private static string? FindForbidden(List<SqlBatch> batches, int firstLine)
+    private static QueryProblem? FindForbidden(List<SqlBatch> batches, int firstLine)
     {
         foreach (var batch in batches)
         {
@@ -221,18 +259,14 @@ internal sealed class DatabaseSession : IDisposable
                 if (statement.Kind == SqlStatementKind.Select) continue;
 
                 var line = firstLine + batch.FirstLine - 1 + BatchSplitter.LineAt(batch.Text, statement.Position) - 1;
-                return $"Nesta versão, o Querion só executa consultas (SELECT). Nada foi executado.{Environment.NewLine}"
-                    + $"Comando não permitido na linha {line}: {statement.Command}";
+                return new QueryProblem(
+                    $"{statement.Command} não é permitido nesta versão",
+                    "Por enquanto, o Querion só executa consultas (SELECT). Nada deste script foi executado.",
+                    line: line);
             }
         }
 
         return null;
-    }
-
-    private static string FormatError(DatabaseError error, int batchLine)
-    {
-        var place = error.Line is { } line ? $"Linha {batchLine + line - 1}: " : "";
-        return $"{place}{error.Message}{Environment.NewLine}{Environment.NewLine}Mensagem original:{Environment.NewLine}{error.Original}";
     }
 
     private static async Task ExecuteBatchAsync(QueryRun run, DbConnection connection, string sql, ReadBudget budget)
@@ -264,7 +298,6 @@ internal sealed class DatabaseSession : IDisposable
     private static async Task<bool> ReadRowsAsync(QueryRun run, DbDataReader reader, ResultSet result, ReadBudget budget)
     {
         budget.Results++;
-        var hasCutValue = false;
         while (await reader.ReadAsync(run.Token).ConfigureAwait(false))
         {
             if (result.RowCount == budget.RowLimit || budget.IsExhausted)
@@ -282,9 +315,9 @@ internal sealed class DatabaseSession : IDisposable
             {
                 row[i] = ReadCell(reader, i);
                 budget.Bytes += SizeOf(row[i]);
-                if (hasCutValue || !MayBeCut(row[i])) continue;
+                if (result.HasCutValue || !MayBeCut(row[i])) continue;
 
-                hasCutValue = true;
+                result.HasCutValue = true;
                 run.AddMessage("Há valores com mais de 1 MB. Eles foram cortados nesse tamanho.");
             }
 

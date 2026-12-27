@@ -4,7 +4,7 @@ using System.Text;
 
 namespace Querion.Core.Execution;
 
-/// <summary>Transforma um valor do banco no texto curto que aparece na grade.</summary>
+/// <summary>Transforma um valor do banco em texto: curto para a grade, inteiro para copiar e exportar.</summary>
 internal static class CellText
 {
     private const int MaximumLength = 500;
@@ -14,11 +14,26 @@ internal static class CellText
     {
         string text => Shorten(text),
         bool flag => flag ? "1" : "0",
-        byte[] bytes => FormatBytes(bytes),
+        byte[] bytes => FormatBytes(bytes, MaximumBytes),
         DateTime date => FormatDate(date, typeName),
         DateTimeOffset date => date.ToString(DateTimePattern(date.Ticks) + " zzz", CultureInfo.CurrentCulture),
         IFormattable formattable => formattable.ToString(null, CultureInfo.CurrentCulture),
         _ => Shorten(value.ToString() ?? ""),
+    };
+
+    /// <summary>Valor inteiro, sem cortar nem trocar quebras de linha.</summary>
+    public static string FormatFull(object value, string typeName) => value switch
+    {
+        string text => text,
+        byte[] bytes => FormatBytes(bytes, bytes.Length),
+        _ => Format(value, typeName),
+    };
+
+    /// <summary>Números ficam alinhados à direita.</summary>
+    public static bool IsNumber(string typeName) => typeName.ToUpperInvariant() switch
+    {
+        "TINYINT" or "SMALLINT" or "INT" or "BIGINT" or "DECIMAL" or "NUMERIC" or "MONEY" or "SMALLMONEY" or "FLOAT" or "REAL" => true,
+        _ => false,
     };
 
     private static string Shorten(string text)
@@ -52,9 +67,9 @@ internal static class CellText
         return pattern.Replace("ss", $"ss'{culture.NumberFormat.NumberDecimalSeparator}{digits}'");
     }
 
-    private static string FormatBytes(byte[] bytes)
+    private static string FormatBytes(byte[] bytes, int maximum)
     {
-        var length = Math.Min(bytes.Length, MaximumBytes);
+        var length = Math.Min(bytes.Length, maximum);
         var result = new StringBuilder("0x", 2 + (length * 2) + 1);
         for (var i = 0; i < length; i++) result.Append(bytes[i].ToString("X2", CultureInfo.InvariantCulture));
         if (bytes.Length > length) result.Append('…');

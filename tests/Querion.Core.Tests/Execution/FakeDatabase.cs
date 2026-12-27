@@ -15,6 +15,12 @@ internal sealed class FakeDatabase : IDatabaseProvider
 {
     public Func<string, CancellationToken, Task<DbDataReader>> Execute { get; set; } = (_, _) => Task.FromResult(Table(1));
 
+    /// <summary>Se definido, vale no lugar de Execute e diz em qual conexão o comando chegou.</summary>
+    public Func<FakeConnection, string, DbDataReader> ExecuteOn { get; set; }
+
+    /// <summary>Se definido, a conexão falha com este erro.</summary>
+    public Exception ConnectionError { get; set; }
+
     public List<string> Sent { get; } = [];
 
     public List<FakeConnection> Connections { get; } = [];
@@ -31,7 +37,8 @@ internal sealed class FakeDatabase : IDatabaseProvider
 
     public Task<DbConnection> OpenAsync(ConnectionSettings settings, string database, Action<string> onMessage, CancellationToken token)
     {
-        var connection = new FakeConnection(this);
+        if (ConnectionError is not null) throw ConnectionError;
+        var connection = new FakeConnection(this) { Settings = settings };
         Connections.Add(connection);
         return Task.FromResult<DbConnection>(connection);
     }
@@ -41,12 +48,14 @@ internal sealed class FakeDatabase : IDatabaseProvider
 
     public Task ChangeDatabaseAsync(DbConnection connection, string database, CancellationToken token) => Task.CompletedTask;
 
-    public DatabaseError Describe(Exception error) => new("Erro de teste", error.Message, line: 2);
+    public DatabaseError Describe(Exception error, string database) => new("Erro de teste", "O que fazer", error.Message, line: 2);
 }
 
 internal sealed class FakeConnection(FakeDatabase database) : DbConnection
 {
     private ConnectionState state = ConnectionState.Open;
+
+    public ConnectionSettings Settings { get; set; }
 
     public override string ConnectionString { get; set; } = "";
 
@@ -66,7 +75,7 @@ internal sealed class FakeConnection(FakeDatabase database) : DbConnection
 
     protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
 
-    protected override DbCommand CreateDbCommand() => new FakeCommand(database);
+    protected override DbCommand CreateDbCommand() => new FakeCommand(database) { Connection = this };
 
     protected override void Dispose(bool disposing)
     {
@@ -108,6 +117,8 @@ internal sealed class FakeCommand(FakeDatabase database) : DbCommand
     protected override Task<DbDataReader> ExecuteDbDataReaderAsync(CommandBehavior behavior, CancellationToken token)
     {
         lock (database.Sent) database.Sent.Add(CommandText.Trim());
-        return database.Execute(CommandText, token);
+        return database.ExecuteOn is { } executeOn
+            ? Task.FromResult(executeOn((FakeConnection)DbConnection, CommandText))
+            : database.Execute(CommandText, token);
     }
 }

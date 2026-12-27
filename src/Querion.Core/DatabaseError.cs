@@ -8,10 +8,13 @@ internal enum DatabaseErrorKind
     UntrustedCertificate,
 }
 
-/// <summary>Um erro explicado em português, com o texto original do banco.</summary>
-internal sealed class DatabaseError(string message, string original, int? line = null, DatabaseErrorKind kind = DatabaseErrorKind.Other)
+/// <summary>Um erro em três partes: o que houve, o que fazer e o texto original do banco.</summary>
+internal sealed class DatabaseError(
+    string title, string advice, string original, int? line = null, DatabaseErrorKind kind = DatabaseErrorKind.Other)
 {
-    public string Message { get; } = message;
+    public string Title { get; } = title;
+
+    public string Advice { get; } = advice;
 
     public string Original { get; } = original;
 

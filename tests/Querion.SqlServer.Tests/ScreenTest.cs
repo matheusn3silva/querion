@@ -5,32 +5,42 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Querion.Core;
+using Querion.Core.Profiles;
 using Querion.UI;
 
 namespace Querion.SqlServer.Tests;
 
 /// <summary>Abre a janela de verdade e usa os controles como o usuário usaria.</summary>
-internal sealed class ScreenTest(MainForm form)
+internal sealed class ScreenTest(MainForm form, ConnectionStore store)
 {
-    public static void Run(IDatabaseProvider provider, Func<ScreenTest, Task> test)
+    public static void Run(IDatabaseProvider provider, Func<ScreenTest, Task> test, float zoom = 1)
     {
         Exception? failure = null;
+        var finished = false;
+        var folder = Path.Combine(Path.GetTempPath(), "querion-teste-" + Guid.NewGuid().ToString("N"));
         var thread = new Thread(() =>
         {
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException, threadScope: true);
             Application.EnableVisualStyles();
-            using var form = new MainForm("Querion para SQL Server", provider);
+            Dpi.Factor = zoom;
+
+            // As conexões salvas do teste ficam longe das de quem roda os testes.
+            var store = new ConnectionStore(Path.Combine(folder, "conexoes.json"));
+            using var form = new MainForm("Querion para SQL Server", provider, store, new DpapiPasswordProtector());
             form.Shown += async (_, _) =>
             {
                 try
                 {
-                    await test(new ScreenTest(form));
+                    await test(new ScreenTest(form, store));
+                    finished = true;
                 }
                 catch (Exception error)
                 {
@@ -39,26 +49,50 @@ internal sealed class ScreenTest(MainForm form)
 
                 form.Close();
             };
-            Application.Run(form);
+            try
+            {
+                Application.Run(form);
+            }
+            catch (Exception error)
+            {
+                // No programa de verdade, isto derrubaria a janela.
+                failure = error;
+            }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.IsBackground = true;
         thread.Start();
         Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(90)), "A janela não fechou.");
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+        Assert.IsTrue(finished, "A janela fechou antes de o teste terminar.");
     }
 
-    public Button Button(string text) => All<Button>(form).Single(b => b.Text == text);
+    public ConnectionStore Store { get; } = store;
+
+    /// <summary>Aba que está na frente. As buscas valem só para ela.</summary>
+    public WorkTab Tab => All<WorkTab>(form).Single(tab => tab.Visible);
+
+    public string TabTitles => All<TabStrip>(form).Single().AccessibleDescription;
+
+    public bool HasQuery => Tab.Query is not null;
+
+    public CodeEditor Editor => Find<CodeEditor>("Comando SQL");
+
+    public ResultGrid Grid => Find<ResultGrid>("Resultado");
+
+    public MessageView Messages => All<MessageView>(Tab).Single();
+
+    public Footer Footer => All<Footer>(Tab).Single();
+
+    public NoticePanel Notice => All<NoticePanel>(Tab).Single();
+
+    public Button Button(string text) => All<Button>(Tab).Single(b => (b.AccessibleName ?? b.Text) == text);
 
     public T Find<T>(string name)
-        where T : Control => All<T>(form).Single(c => c.AccessibleName == name);
+        where T : Control => All<T>(Tab).Single(c => (c.AccessibleName ?? c.Text) == name);
 
-    public ToolStripItem Item(string text) =>
-        All<ToolStrip>(form).SelectMany(s => s.Items.Cast<ToolStripItem>()).Single(i => i.Text == text || i.AccessibleName == text);
-
-    public string StatusText() => string.Join(" | ", All<StatusStrip>(form).Single().Items.Cast<ToolStripItem>().Select(i => i.Text));
-
-    public bool HasQuery => All<SqlEditor>(form).Any();
+    public Label Text(string start) => All<Label>(Tab).First(l => l.Text.StartsWith(start, StringComparison.CurrentCulture));
 
     public Control? Focused
     {
@@ -70,25 +104,55 @@ internal sealed class ScreenTest(MainForm form)
         }
     }
 
-    public async Task ConnectAsync(string server)
+    /// <summary>Aperta teclas como o Windows entregaria à janela, sem depender de ela estar na frente.</summary>
+    public void Press(Keys keys)
+    {
+        var message = Message.Create(form.Handle, 0x0100, new IntPtr((int)(keys & Keys.KeyCode)), IntPtr.Zero);
+        var processCommand = typeof(Control).GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        processCommand.Invoke(Focused ?? form, [message, keys]);
+    }
+
+    public void Type(string text)
+    {
+        foreach (var character in text) SendMessage(Editor.Handle, 0x0102, new IntPtr(character), IntPtr.Zero);
+    }
+
+    public void PressInEditor(Keys key) => SendMessage(Editor.Handle, 0x0100, new IntPtr((int)key), IntPtr.Zero);
+
+    public void SetClientSize(int width, int height) => form.ClientSize = new Size(Dpi.Px(width), Dpi.Px(height));
+
+    public async Task ConnectAsync(string server, string? user = null)
     {
         Find<TextBox>("Servidor").Text = server;
-        Button("Conectar").PerformClick();
-        await WaitAsync(() => HasQuery || Button("Conectar mesmo assim").Visible || Find<TextBox>("Mensagem original").Visible);
-        if (!HasQuery && Button("Conectar mesmo assim").Visible)
+        if (user is not null)
         {
-            Button("Conectar mesmo assim").PerformClick();
-            await WaitAsync(() => HasQuery || Find<TextBox>("Mensagem original").Visible);
+            Find<RadioButton>("Usuário do SQL Server").Checked = true;
+            Find<TextBox>("Usuário").Text = user;
+            Find<TextBox>("Senha").Text = "senha-de-teste";
         }
 
-        Assert.IsTrue(HasQuery, "Não conectou: " + Find<TextBox>("Mensagem original").Text);
+        await ConnectAsync();
+    }
+
+    /// <summary>Conecta com o que já está no formulário.</summary>
+    public async Task ConnectAsync()
+    {
+        Button("Conectar").PerformClick();
+        await WaitAsync(() => HasQuery || Notice.Visible || Button("Conectar").Visible);
+        if (!HasQuery && Notice.Visible)
+        {
+            Button("Conectar mesmo assim").PerformClick();
+            await WaitAsync(() => HasQuery || Button("Conectar").Visible);
+        }
+
+        Assert.IsTrue(HasQuery, "Não conectou.");
     }
 
     public async Task ExecuteAsync(string sql)
     {
-        Find<SqlEditor>("Comando SQL").Text = sql;
-        Item("▶ Executar").PerformClick();
-        await WaitAsync(() => Item("▶ Executar").Enabled);
+        Editor.Text = sql;
+        Button("Executar").PerformClick();
+        await WaitAsync(() => Button("Executar").Enabled);
     }
 
     public static async Task WaitAsync(Func<bool> condition, int seconds = 45)
@@ -113,6 +177,9 @@ internal sealed class ScreenTest(MainForm form)
         form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size));
         image.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
     }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr key, IntPtr details);
 
     private static IEnumerable<T> All<T>(Control root)
         where T : Control =>
