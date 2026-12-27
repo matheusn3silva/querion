@@ -1,3 +1,4 @@
+using System;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using Querion.Core;
@@ -7,7 +8,7 @@ namespace Querion.UI;
 /// <summary>Início comum a todos os executáveis do Querion.</summary>
 internal static class Startup
 {
-    public static void Run(string productName)
+    public static void Run(string productName, Func<IDatabaseProvider> createProvider)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -23,7 +24,13 @@ internal static class Startup
             return;
         }
 
-        Application.Run(new MainForm(productName));
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => MessageBox.Show(
+            "Algo inesperado aconteceu. Você pode continuar usando o programa.\n\nDetalhe: " + e.Exception.Message,
+            "Querion",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Error);
+        Application.Run(new MainForm(productName, createProvider()));
     }
 
     private static int? ReadInstalledRelease()
