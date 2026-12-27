@@ -90,7 +90,8 @@ public sealed class SqlClassifierTests
     [DataRow("sp_who")]
     [DataRow("DECLARE @x int")]
     [DataRow("USE Vendas")]
-    [DataRow("COMMIT")]
+    [DataRow("BEGIN DISTRIBUTED TRAN")]
+    [DataRow("SELECT * INTO #x FROM (DELETE FROM t OUTPUT deleted.Id) d")]
     [DataRow("UPDATE STATISTICS t")]
     [DataRow("SELECT NEXT VALUE FOR Sequencia")]
     [DataRow("SELECT * FROM (DELETE FROM t OUTPUT deleted.Id) d")]
@@ -139,9 +140,85 @@ public sealed class SqlClassifierTests
     {
         const string sql = "SELECT 1\r\nDROP TABLE t";
         var statement = SqlClassifier.Classify(sql)[1];
-        Assert.AreEqual("DROP", statement.Command);
+        Assert.AreEqual("DROP TABLE", statement.Command);
         Assert.AreEqual(sql.IndexOf("DROP", System.StringComparison.Ordinal), statement.Position);
     }
+
+    [TestMethod]
+    [DataRow("CREATE TABLE #x (a int DEFAULT 0, b AS a + 1)")]
+    [DataRow("DROP TABLE #x")]
+    [DataRow("DROP TABLE IF EXISTS #x, [#y];")]
+    [DataRow("TRUNCATE TABLE #x")]
+    [DataRow("ALTER TABLE #x ADD c int")]
+    [DataRow("CREATE UNIQUE CLUSTERED INDEX i ON #x (a)")]
+    [DataRow("DROP INDEX i ON #x")]
+    [DataRow("SELECT * INTO #x FROM Pedidos")]
+    [DataRow("INSERT INTO #x SELECT * FROM Pedidos")]
+    [DataRow("INSERT #x (a) VALUES (1)")]
+    [DataRow("UPDATE #x SET a = 1")]
+    [DataRow("UPDATE #x SET a = p.Valor FROM #x JOIN Pedidos p ON p.Id = #x.a")]
+    [DataRow("DELETE TOP (5) FROM #x")]
+    [DataRow("INSERT @x SELECT 1")]
+    public void Tabela_temporaria_nao_e_dado_do_cliente(string sql) => AssertKinds(sql, SqlStatementKind.Temporary);
+
+    [TestMethod]
+    [DataRow("DROP TABLE #x, Pedidos")]
+    [DataRow("DROP TABLE Pedidos, #x")]
+    [DataRow("DROP TABLE ##x")]
+    [DataRow("DROP TABLE tempdb..#x")]
+    [DataRow("DROP TABLE #x.Pedidos")]
+    [DataRow("DROP TABLE Pedidos#x")]
+    [DataRow("DROP TABLE [Pedidos]")]
+    [DataRow("DROP VIEW #x")]
+    [DataRow("CREATE PROCEDURE #x AS SELECT 1")]
+    [DataRow("CREATE INDEX #i ON Pedidos (a)")]
+    [DataRow("DROP INDEX #i ON Pedidos")]
+    [DataRow("ALTER TABLE #x SWITCH TO Pedidos")]
+    [DataRow("SELECT * INTO Pedidos FROM #x")]
+    [DataRow("SELECT * INTO ##x FROM Pedidos")]
+    [DataRow("SELECT * INTO #x.Pedidos FROM Pedidos")]
+    [DataRow("INSERT INTO Pedidos SELECT * FROM #x")]
+    [DataRow("INSERT INTO #x.Pedidos SELECT 1")]
+    [DataRow("INSERT #x OUTPUT inserted.a INTO Pedidos VALUES (1)")]
+    [DataRow("DELETE #x OUTPUT deleted.a INTO Pedidos")]
+    [DataRow("UPDATE #x SET a = 1 FROM Pedidos AS #x")]
+    [DataRow("UPDATE #x SET a = 1 FROM Pedidos #x")]
+    [DataRow("UPDATE #x SET a = 1 FROM [Pedidos] [#x]")]
+    [DataRow("DELETE #x FROM (SELECT * FROM Pedidos) #x")]
+    [DataRow("UPDATE x SET a = 1 FROM #y JOIN Pedidos x ON 1 = 1")]
+    [DataRow("WITH #x AS (SELECT * FROM Pedidos) DELETE FROM #x")]
+    [DataRow("INSERT #x SELECT * FROM (DELETE FROM Pedidos OUTPUT deleted.Id) d")]
+    public void Nome_com_cerquilha_nao_libera_tabela_de_verdade(string sql) =>
+        Assert.IsFalse(SqlClassifier.Classify(sql).Any(s => s.Kind == SqlStatementKind.Temporary), Describe(sql));
+
+    [TestMethod]
+    [DataRow("BEGIN TRAN", "BEGIN TRAN", null)]
+    [DataRow("begin transaction Ajuste", "BEGIN TRAN", "Ajuste")]
+    [DataRow("COMMIT", "COMMIT", null)]
+    [DataRow("COMMIT TRANSACTION Ajuste", "COMMIT", "Ajuste")]
+    [DataRow("COMMIT WORK", "COMMIT", null)]
+    [DataRow("ROLLBACK", "ROLLBACK", null)]
+    [DataRow("ROLLBACK TRAN Ponto", "ROLLBACK", "Ponto")]
+    [DataRow("SAVE TRAN Ponto", "SAVE TRAN", "Ponto")]
+    public void Reconhece_o_controle_de_transacao(string sql, string command, string? name)
+    {
+        var statement = Single(sql);
+        Assert.AreEqual(SqlStatementKind.Transaction, statement.Kind);
+        Assert.AreEqual(command, statement.Command);
+        Assert.AreEqual(name, statement.Name);
+    }
+
+    [TestMethod]
+    [DataRow("UPDATE Pedidos SET a = 1", "Pedidos")]
+    [DataRow("UPDATE TOP (10) PERCENT dbo.Pedidos SET a = 1", "Pedidos")]
+    [DataRow("DELETE FROM Vendas..[Itens do Pedido] WHERE Id = 1", "Itens do Pedido")]
+    [DataRow("DELETE Pedidos", "Pedidos")]
+    [DataRow("INSERT INTO Pedidos (a) VALUES (1)", "Pedidos")]
+    [DataRow("MERGE INTO Pedidos AS p USING s ON 1 = 1 WHEN MATCHED THEN DELETE;", "Pedidos")]
+    [DataRow("UPDATE p SET a = 1 FROM dbo.Pedidos AS p JOIN Clientes c ON c.Id = p.Id", "Pedidos")]
+    [DataRow("DELETE c FROM Pedidos p JOIN Clientes c ON c.Id = p.Id", "Clientes")]
+    [DataRow("DELETE x FROM (SELECT 1 AS a) x", "x")]
+    public void Informa_a_tabela_alterada(string sql, string table) => Assert.AreEqual(table, Single(sql).Name);
 
     [TestMethod]
     [DataRow("")]

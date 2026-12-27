@@ -19,8 +19,9 @@ internal sealed class MainForm : Form
     private readonly TabStrip strip = new();
     private readonly Panel body = new() { Dock = DockStyle.Fill };
     private readonly List<WorkTab> tabs = [];
-    private readonly Timer idleCheck = new() { Interval = 60_000 };
+    private readonly System.Windows.Forms.Timer idleCheck = new() { Interval = 60_000 };
     private WorkTab active;
+    private bool isClosing;
 
     public MainForm(string productName, IDatabaseProvider provider, ConnectionStore store, IPasswordProtector protector)
     {
@@ -46,7 +47,7 @@ internal sealed class MainForm : Form
         strip.Selecting += index => Activate(tabs[index]);
         strip.Closing += index => CloseTab(tabs[index]);
         strip.Adding += AddConnectionTab;
-        idleCheck.Tick += (_, _) => tabs.ForEach(tab => tab.Query?.CloseIfIdle(IdleLimit));
+        idleCheck.Tick += (_, _) => tabs.ForEach(tab => tab.Query?.Session.CloseIfIdle(IdleLimit));
         idleCheck.Start();
 
         Controls.Add(body);
@@ -61,6 +62,17 @@ internal sealed class MainForm : Form
     {
         active.FocusContent();
         base.OnShown(e);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+
+        // Se o Windows está desligando, não há tempo para perguntar: fechar a conexão desfaz.
+        if (e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing || !tabs.Exists(tab => tab.IsPending)) return;
+
+        e.Cancel = true;
+        CloseProgram();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -136,7 +148,33 @@ internal sealed class MainForm : Form
 
     private void ActivateNext(int step) => Activate(tabs[(tabs.IndexOf(active) + step + tabs.Count) % tabs.Count]);
 
-    private void CloseTab(WorkTab tab)
+    /// <summary>Pergunta sobre cada aba com alteração pendente e, se todas se resolverem, fecha o programa.</summary>
+    private async void CloseProgram()
+    {
+        if (isClosing) return;
+        isClosing = true;
+        var canClose = true;
+        while (canClose && tabs.Find(tab => tab.IsPending) is { } pending)
+        {
+            Activate(pending);
+            canClose = await pending.PrepareToCloseAsync();
+        }
+
+        isClosing = false;
+        if (canClose && !IsDisposed) Close();
+    }
+
+    private async void CloseTab(WorkTab tab)
+    {
+        if (isClosing) return;
+        isClosing = true;
+        if (tab.IsPending) Activate(tab);
+        var canClose = await tab.PrepareToCloseAsync();
+        isClosing = false;
+        if (canClose && !IsDisposed) RemoveTab(tab);
+    }
+
+    private void RemoveTab(WorkTab tab)
     {
         var index = tabs.IndexOf(tab);
         tabs.Remove(tab);

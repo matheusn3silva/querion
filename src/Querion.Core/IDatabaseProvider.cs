@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Querion.Core.Execution;
 
 namespace Querion.Core;
 
@@ -16,6 +17,24 @@ internal interface IDatabaseProvider
     Task<IReadOnlyList<string>> ListDatabasesAsync(DbConnection connection, CancellationToken token);
 
     Task ChangeDatabaseAsync(DbConnection connection, string database, CancellationToken token);
+
+    /// <summary>
+    /// Abre a transação do programa por fora do script, preparada para que um COMMIT dele não grave.
+    /// </summary>
+    /// <param name="commits">Quantos COMMIT o script pode executar.</param>
+    Task<TransactionState> BeginTransactionAsync(DbConnection connection, int commits, CancellationToken token);
+
+    /// <summary>Lê a situação da transação, sem abrir nem fechar nada.</summary>
+    Task<TransactionState> ReadTransactionAsync(DbConnection connection, CancellationToken token);
+
+    /// <summary>Prepara a conexão para um SELECT que não pode derrubar a transação aberta.</summary>
+    Task PrepareCheckAsync(DbConnection connection, CancellationToken token);
+
+    /// <summary>Grava. Se terminar sem erro, a alteração está gravada.</summary>
+    Task CommitAsync(DbConnection connection, CancellationToken token);
+
+    /// <summary>Desfaz, se houver o que desfazer, e devolve a conexão ao estado normal.</summary>
+    Task RollbackAsync(DbConnection connection, CancellationToken token);
 
     /// <param name="database">Banco em uso, para citar na explicação.</param>
     DatabaseError Describe(Exception error, string? database);
