@@ -370,7 +370,7 @@ internal sealed class OraSession : IDisposable
         {
             OpenSocket(host, port, token);
             SendConnect(descriptor, flags);
-            stream.ReadPacket();
+            ReadFirstAnswer();
             while (stream.Packet == OraPacket.Resend)
             {
                 // O ouvinte passou a conexão para outro processo, que não conhece a chave do primeiro.
@@ -412,6 +412,19 @@ internal sealed class OraSession : IDisposable
         }
 
         throw new OraConnectionException(OraProblem.Refused, "O servidor redirecionou a conexão vezes demais.");
+    }
+
+    private void ReadFirstAnswer()
+    {
+        try
+        {
+            stream.ReadPacket();
+        }
+        catch (IOException error) when (isOpen && !usesTls)
+        {
+            // É o que uma porta TCPS faz quando a conversa começa sem criptografia.
+            throw new OraConnectionException(OraProblem.NoAnswer, error.Message);
+        }
     }
 
     private void OpenSocket(string host, int port, CancellationToken token)

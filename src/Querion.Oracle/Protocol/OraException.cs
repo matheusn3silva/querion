@@ -67,6 +67,9 @@ internal enum OraProblem
     /// <summary>O nome do serviço tem caracteres que mudariam o pedido de conexão.</summary>
     InvalidService,
 
+    /// <summary>O servidor desligou sem responder nada.</summary>
+    NoAnswer,
+
     /// <summary>A resposta não é a de um Oracle.</summary>
     NotOracle,
 }

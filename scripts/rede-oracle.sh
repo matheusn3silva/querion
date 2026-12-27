@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Muda a criptografia do Oracle de teste no GitHub Actions. Não use no seu computador.
-# Uso: ./scripts/rede-oracle.sh exigida|recusada|tcps|carteira
+# Uso: ./scripts/rede-oracle.sh exigida|recusada|atualizada|tcps|carteira
 set -euo pipefail
 if [ "${GITHUB_ACTIONS:-}" != true ]; then echo 'Este script só roda no GitHub Actions.' >&2; exit 1; fi
 
@@ -19,6 +19,14 @@ case $modo in
         no_oracle "cd $pasta; { cat sqlnet.antes; cat; } > sqlnet.ora" <<FIM
 SQLNET.ENCRYPTION_SERVER = $nivel
 SQLNET.CRYPTO_CHECKSUM_SERVER = $nivel
+FIM
+        ;;
+    atualizada)
+        # Depois da correção de 2021, o servidor pode recusar quem usa o formato antigo.
+        no_oracle "cd $pasta; { cat sqlnet.antes; cat; } > sqlnet.ora" <<FIM
+SQLNET.ENCRYPTION_SERVER = REQUIRED
+SQLNET.CRYPTO_CHECKSUM_SERVER = REQUIRED
+SQLNET.ALLOW_WEAK_CRYPTO_CLIENTS = FALSE
 FIM
         ;;
     tcps | carteira)

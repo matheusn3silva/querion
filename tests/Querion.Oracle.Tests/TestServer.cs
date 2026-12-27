@@ -52,6 +52,9 @@ internal static class TestServer
         relay = new Relay(host, port);
     }
 
+    /// <summary>Os últimos pacotes do teste atual.</summary>
+    public static string Trace() => relay!.Trace();
+
     /// <summary>Encerra o registro. Se o teste falhou, mostra os últimos pacotes.</summary>
     public static void StopRelay(TestContext context)
     {

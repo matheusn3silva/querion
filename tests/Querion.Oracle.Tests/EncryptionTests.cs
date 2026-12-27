@@ -121,6 +121,15 @@ public sealed class EncryptionTests
     }
 
     [TestMethod]
+    public void Sugere_o_TCPS_quando_o_servidor_desliga_sem_responder()
+    {
+        using var server = new FakeOracle { HasTls = true };
+        var described = new OracleProvider().Describe(Fail(server, settings => new ConnectionSettings(settings.Server.Replace("tcps://", ""), settings.Database, settings.User, settings.Password)), null);
+        Assert.AreEqual("O servidor fechou a conexão sem responder", described.Title);
+        StringAssert.Contains(described.Advice, "tcps://");
+    }
+
+    [TestMethod]
     public void Percebe_uma_resposta_alterada_no_caminho()
     {
         using var server = new FakeOracle { Encryption = OraEncryption.Aes256, Integrity = OraIntegrity.Sha256, Tampers = true };

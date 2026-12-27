@@ -79,11 +79,11 @@ jobs:
           if [ "$REDE" != fabrica ]; then ./scripts/rede-oracle.sh "$REDE"; fi
           QUERION_ORACLE_REDE="$REDE" dotnet test tests/Querion.Oracle.Tests -c Release --no-build --logger "console;verbosity=detailed" -- MSTest.TestTimeout=60000
 
-      # O servidor exige a criptografia da Oracle ou, no TCPS, um certificado de quem conecta.
+      # O servidor exige a criptografia da Oracle, só o formato mais novo dela ou, no TCPS, um certificado de quem conecta.
       - name: Testar o servidor mais exigente
-        if: matrix.rede != 'recusada'
+        if: matrix.rede != 'recusada' || matrix.versao == '23'
         run: |
-          modo=${{ matrix.rede == 'tcps' && 'carteira' || 'exigida' }}
+          modo=${{ matrix.rede == 'tcps' && 'carteira' || matrix.rede == 'recusada' && 'atualizada' || 'exigida' }}
           ./scripts/rede-oracle.sh "$modo"
           QUERION_ORACLE_REDE="$modo" dotnet test tests/Querion.Oracle.Tests -c Release --no-build --logger "console;verbosity=detailed" --filter "ClassName~NetworkTests" -- MSTest.TestTimeout=60000
 

@@ -64,6 +64,11 @@ internal static class OracleErrors
         OraProblem.InvalidService => new(
             "O servidor ou o serviço tem um caractere que não é aceito", "Confira se não veio um espaço, parêntese ou aspas ao colar.", ""),
         OraProblem.Refused => DescribeRefusal(error),
+        OraProblem.NoAnswer => new(
+            "O servidor fechou a conexão sem responder",
+            "Se ele usa TCPS, escreva tcps:// antes do nome. Se não usa, ele pode só aceitar alguns computadores: fale com o "
+                + "responsável pelo banco.",
+            error.Message),
         _ => new("A resposta não parece ser de um Oracle", "Confira o servidor e a porta. A porta mais comum é a 1521. Se o servidor usa TCPS, escreva tcps:// antes do nome.", error.Message),
     };
 
