@@ -119,6 +119,7 @@ public sealed class ClassifierTests
     [DataRow("DECLARE x NUMBER;\nBEGIN\n IF x = 1 THEN ROLLBACK; END IF; END;", "ROLLBACK", 3)]
     [DataRow("BEGIN COMMIT WORK; END;", "COMMIT", 1)]
     [DataRow("BEGIN dbms_transaction.commit; END;", "COMMIT", 1)]
+    [DataRow("BEGIN dbms_utility.exec_ddl_statement(comando); END;", "EXEC_DDL_STATEMENT", 1)]
     [DataRow("BEGIN\n  EXECUTE IMMEDIATE 'commit';\nEND;", "COMMIT", 2)]
     [DataRow("BEGIN EXECUTE IMMEDIATE ('ROLLBACK'); END;", "ROLLBACK", 1)]
     [DataRow("BEGIN EXECUTE IMMEDIATE q'[ COMMIT ]'; END;", "COMMIT", 1)]

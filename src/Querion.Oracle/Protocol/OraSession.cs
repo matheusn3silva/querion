@@ -147,6 +147,7 @@ internal sealed class OraSession : IDisposable
         var isQuery = word is "SELECT" or "WITH";
         var isBlock = word is "BEGIN" or "DECLARE" or "CALL" or "<<";
         var result = new OraResult();
+        var isReading = false;
         Enter(token);
         try
         {
@@ -176,10 +177,13 @@ internal sealed class OraSession : IDisposable
                 if (failure is not null) throw failure;
             }
 
+            isReading = isQuery;
             return result;
         }
         finally
         {
+            // Só uma consulta continua sendo lida. O servidor limita os cursores abertos por sessão, em geral a 300.
+            if (!isReading) CloseCursor(result);
             Leave();
         }
     }
@@ -667,6 +671,7 @@ internal sealed class OraSession : IDisposable
     {
         failure = null;
         sentColumns = null;
+        lastCursor = 0;
         wasRestarted = false;
         try
         {

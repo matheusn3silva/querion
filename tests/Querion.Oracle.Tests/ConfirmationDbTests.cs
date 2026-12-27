@@ -57,7 +57,6 @@ public sealed class ConfirmationDbTests : OracleTest
     [DataRow("BEGIN querion_cria_tabela; END;")]
     [DataRow("BEGIN querion_autonoma; END;")]
     [DataRow("BEGIN EXECUTE IMMEDIATE '" + Update + "'; END;")]
-    [DataRow("BEGIN " + Update + "; DBMS_UTILITY.EXEC_DDL_STATEMENT('CREATE TABLE querion_criada (a NUMBER)'); END;")]
     [DataRow("ALTER SESSION SET NLS_DATE_FORMAT = 'DD/MM/YYYY'; " + Update)]
     [DataRow("ALTER SESSION SET CURRENT_SCHEMA = system; " + Update)]
     [DataRow(Update + "; SELECT 1 / 0 FROM dual; DELETE FROM " + Table)]

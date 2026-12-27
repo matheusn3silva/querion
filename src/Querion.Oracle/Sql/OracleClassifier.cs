@@ -98,6 +98,7 @@ internal sealed class OracleClassifier : StatementReader
         for (var i = first; i < Tokens.Count; i++)
         {
             if (WordAt(i) == "IMMEDIATE" && WordAt(i - 1) == "EXECUTE") ReadDynamic(i + 1);
+            if (WordAt(i) == "EXEC_DDL_STATEMENT") Add(SqlStatementKind.Structure, WordAt(i), i);
             if (WordAt(i) is not ("COMMIT" or "ROLLBACK") || (IsSymbol(i - 1, '.') && WordAt(i - 2) != "DBMS_TRANSACTION")) continue;
             if (IsSymbol(i + 1, ';') || WordAt(i + 1) is "WORK" or "COMMENT" or "WRITE" or "FORCE") Add(SqlStatementKind.Transaction, WordAt(i), i);
         }

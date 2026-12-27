@@ -133,6 +133,19 @@ public sealed class DriverTests : OracleTest
         Assert.AreEqual("4", session.ReadOne("SELECT 4 FROM dual"));
     }
 
+    /// <summary>O servidor aceita 300 cursores abertos. Uma aba pode ficar aberta o dia todo.</summary>
+    [TestMethod]
+    public void Muitos_comandos_na_mesma_sessao_nao_esgotam_os_cursores()
+    {
+        using var session = TestServer.Open();
+        for (var i = 0; i < 400; i++)
+        {
+            session.Execute("BEGIN NULL; END;");
+            Assert.ThrowsExactly<OraException>(() => session.Execute("SELECT * FROM tabela_que_nao_existe"));
+            Assert.AreEqual(i.ToString(), session.ReadOne($"SELECT {i} FROM dual"));
+        }
+    }
+
     [TestMethod]
     public void Alteracao_so_vale_depois_de_gravar()
     {
