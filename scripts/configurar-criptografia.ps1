@@ -11,10 +11,13 @@ $chave = "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instancia\MSSQLServer\S
 $certificado = ''
 if ($Cenario -in 'confiavel', 'strict') {
     $pessoal = 'Cert:\LocalMachine\My'
-    $servidor = Get-ChildItem $pessoal | Where-Object Subject -eq 'CN=localhost' | Select-Object -First 1
+    $nome = 'CN=Autoridade de teste do Querion'
+
+    # A máquina do GitHub já tem outro certificado para localhost.
+    $servidor = Get-ChildItem $pessoal | Where-Object { $_.Subject -eq 'CN=localhost' -and $_.Issuer -eq $nome } | Select-Object -First 1
     if (-not $servidor) {
         # Uma autoridade só deste teste, em que a máquina passa a confiar, e um certificado emitido por ela.
-        $autoridade = New-SelfSignedCertificate -Subject 'CN=Autoridade de teste do Querion' -CertStoreLocation $pessoal -KeyUsage CertSign, CRLSign `
+        $autoridade = New-SelfSignedCertificate -Subject $nome -CertStoreLocation $pessoal -KeyUsage CertSign, CRLSign `
             -TextExtension '2.5.29.19={critical}{text}CA=true'
         $arquivo = Join-Path $env:RUNNER_TEMP 'autoridade.cer'
         [void](Export-Certificate $autoridade -FilePath $arquivo)
@@ -26,12 +29,18 @@ if ($Cenario -in 'confiavel', 'strict') {
     $certificado = $servidor.Thumbprint.ToLowerInvariant()
 }
 
+"Opções do servidor: $((Get-Item $chave).Property -join ', ')"
 Set-ItemProperty $chave Certificate $certificado
 Set-ItemProperty $chave ForceEncryption ([int]($Cenario -eq 'exigida')) -Type DWord
 Set-ItemProperty $chave ForceStrict ([int]($Cenario -eq 'strict')) -Type DWord
-Restart-Service MSSQLSERVER -Force
-
 $registro = Join-Path (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instancia\Setup").SQLPath 'Log\ERRORLOG'
+try {
+    Restart-Service MSSQLSERVER -Force
+}
+catch {
+    Get-Content $registro -Tail 25
+    throw
+}
 for ($i = 0; $i -lt 60 -and -not (Select-String -Path $registro -Pattern 'ready for client connections' -Quiet); $i++) { Start-Sleep 1 }
 Get-ItemProperty $chave | Format-List Certificate, ForceEncryption, ForceStrict
 Select-String -Path $registro -Pattern 'certificate|encrypt|strict|TDS' | ForEach-Object Line
