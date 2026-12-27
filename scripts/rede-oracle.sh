@@ -32,7 +32,7 @@ FIM
     tcps | carteira)
         # A ferramenta de certificados da Oracle, porque as imagens de teste não trazem o Java dela.
         if [ ! -d "$RUNNER_TEMP/carteira" ]; then
-            curl -sSfo "$RUNNER_TEMP/oraclepki.jar" "https://repo1.maven.org/maven2/com/oracle/database/security/oraclepki/$versao/oraclepki-$versao.jar"
+            curl -sSf --retry 6 -o "$RUNNER_TEMP/oraclepki.jar" "https://repo1.maven.org/maven2/com/oracle/database/security/oraclepki/$versao/oraclepki-$versao.jar"
             echo "$hash  $RUNNER_TEMP/oraclepki.jar" | sha256sum --check --quiet
             pki() { java -cp "$RUNNER_TEMP/oraclepki.jar" oracle.security.pki.textui.OraclePKITextUI "$@"; }
             pki wallet create -wallet "$RUNNER_TEMP/carteira" -pwd So-Para-Teste-1 -auto_login
