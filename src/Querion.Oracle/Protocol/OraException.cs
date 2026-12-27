@@ -46,8 +46,11 @@ internal enum OraProblem
     /// <summary>A conexão não tem criptografia.</summary>
     Unencrypted,
 
-    /// <summary>O servidor só aceita a criptografia própria da Oracle, que o programa não tem.</summary>
-    RequiresNativeEncryption,
+    /// <summary>A conexão tem criptografia, mas com uma chave curta demais.</summary>
+    WeakEncryption,
+
+    /// <summary>O servidor exige um tipo de criptografia que o programa não tem.</summary>
+    IncompatibleEncryption,
 
     /// <summary>O servidor pede um tipo de login que o programa não tem.</summary>
     UnsupportedLogin,
@@ -66,6 +69,9 @@ internal enum OraProblem
 
     /// <summary>O nome do serviço tem caracteres que mudariam o pedido de conexão.</summary>
     InvalidService,
+
+    /// <summary>O servidor desligou sem responder nada.</summary>
+    NoAnswer,
 
     /// <summary>A resposta não é a de um Oracle.</summary>
     NotOracle,

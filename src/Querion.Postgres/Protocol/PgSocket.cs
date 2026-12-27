@@ -1,11 +1,7 @@
 using System;
 using System.IO;
-using System.Linq;
 using System.Net;
-using System.Net.Security;
 using System.Net.Sockets;
-using System.Security.Authentication;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Querion.Core.Drivers;
@@ -122,31 +118,15 @@ internal sealed class PgSocket : IDisposable
 
     private async Task StartTlsAsync(PgOptions options)
     {
-        string? distrust = null;
-        var secure = new SslStream(Stream, leaveInnerStreamOpen: false, (_, _, chain, errors) =>
-        {
-            if (errors == SslPolicyErrors.None || options.TrustsAnyCertificate || IsLocal) return true;
-            distrust = Describe(errors, chain);
-            return false;
-        });
-        Stream = secure;
         try
         {
-            // No .NET 4.6.2 não existe a opção de deixar o Windows escolher a versão.
-            await secure.AuthenticateAsClientAsync(options.Host, null, SslProtocols.Tls12, checkCertificateRevocation: false).ConfigureAwait(false);
+            Stream = await Tls.OpenAsync(Stream, options.Host, options.TrustsAnyCertificate || IsLocal).ConfigureAwait(false);
         }
-        catch (AuthenticationException) when (distrust is not null)
+        catch (UntrustedCertificateException error)
         {
-            throw new PgConnectionException(PgProblem.UntrustedCertificate, distrust);
+            throw new PgConnectionException(PgProblem.UntrustedCertificate, error.Message);
         }
 
         IsEncrypted = true;
-    }
-
-    private static string Describe(SslPolicyErrors errors, X509Chain? chain)
-    {
-        var reasons = (chain?.ChainStatus ?? []).Select(status => status.StatusInformation.Trim()).Where(text => text.Length > 0).ToList();
-        if ((errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) reasons.Insert(0, "O nome no certificado não é o do servidor informado.");
-        return reasons.Count > 0 ? string.Join(Environment.NewLine, reasons.Distinct()) : errors.ToString();
     }
 }
