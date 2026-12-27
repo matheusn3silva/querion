@@ -97,6 +97,10 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
     public T Find<T>(string name)
         where T : Control => All<T>(Tab).Single(c => (c.AccessibleName ?? c.Text) == name);
 
+    /// <summary>Há um controle deste tipo à vista.</summary>
+    public bool Has<T>()
+        where T : Control => All<T>(Tab).Any(c => c.Visible);
+
     public Control? Focused
     {
         get
