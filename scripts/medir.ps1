@@ -8,7 +8,32 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Drawing
+Add-Type -Namespace Querion -Name Janela -UsingNamespace System.Text, System.Collections.Generic -MemberDefinition @'
+delegate bool Visitar(IntPtr janela, IntPtr dados);
+[DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr pai, Visitar visitar, IntPtr dados);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr janela, StringBuilder texto, int maximo);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr janela, int mensagem, IntPtr tamanho, StringBuilder texto);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr janela, int mensagem, IntPtr zero, string texto);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr janela, int mensagem, IntPtr a, IntPtr b);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr janela);
+[DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr janela);
+[DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr janela, IntPtr imagem, int opcoes);
+
+/// Controles visíveis e habilitados, na ordem da tela, como "classe|texto".
+public static List<KeyValuePair<string, IntPtr>> Controles(IntPtr pai) {
+    var lista = new List<KeyValuePair<string, IntPtr>>();
+    EnumChildWindows(pai, (janela, dados) => {
+        if (!IsWindowVisible(janela) || !IsWindowEnabled(janela)) return true;
+        var classe = new StringBuilder(200); GetClassName(janela, classe, 200);
+        var texto = new StringBuilder(500); SendMessage(janela, 0x000D, (IntPtr)500, texto);
+        var partes = classe.ToString().Split('.');
+        lista.Add(new KeyValuePair<string, IntPtr>((partes.Length > 1 ? partes[1] : partes[0]) + "|" + texto, janela));
+        return true;
+    }, IntPtr.Zero);
+    return lista;
+}
+'@
 $caminho = (Resolve-Path -LiteralPath $Exe).Path
 
 function Start-Querion {
@@ -34,24 +59,25 @@ function Get-MemoriaMB($processo) {
     [math]::Round($dados.WorkingSetPrivate / 1MB, 1)
 }
 
-function Wait-Elemento($raiz, [scriptblock]$filtro, [int]$segundos = 40) {
-    $limite = (Get-Date).AddSeconds($segundos)
-    $todos = [Windows.Automation.Condition]::TrueCondition
+function Wait-Controle($janela, [string]$padrao) {
+    $limite = (Get-Date).AddSeconds(40)
     while ((Get-Date) -lt $limite) {
-        foreach ($elemento in $raiz.FindAll('Descendants', $todos)) {
-            if (& $filtro $elemento.Current) { return $elemento }
-        }
+        $todos = [Querion.Janela]::Controles($janela)
+        foreach ($controle in $todos) { if ($controle.Key -like $padrao) { return $controle.Value } }
         Start-Sleep -Milliseconds 100
     }
-    throw "Não encontrei na tela: $filtro"
+    throw "Não encontrei '$padrao' na tela. Controles: $(($todos | ForEach-Object { $_.Key }) -join '; ')"
 }
 
-function Invoke-Botao($elemento) {
-    $elemento.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-}
-
-function Set-Texto($elemento, [string]$texto) {
-    $elemento.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($texto)
+function Save-Captura($processo, [string]$nome) {
+    if (-not $env:QUERION_CAPTURAS) { return }
+    [void](New-Item -ItemType Directory -Force $env:QUERION_CAPTURAS)
+    $imagem = New-Object Drawing.Bitmap 976, 639
+    $desenho = [Drawing.Graphics]::FromImage($imagem)
+    $destino = $desenho.GetHdc()
+    [void][Querion.Janela]::PrintWindow($processo.MainWindowHandle, $destino, 2)
+    $desenho.ReleaseHdc($destino)
+    $imagem.Save((Join-Path $env:QUERION_CAPTURAS "$nome.png"))
 }
 
 # A primeira abertura carrega arquivos do disco e não entra na conta.
@@ -72,24 +98,21 @@ try {
     Write-Host "Memória sem conexão: $(Get-MemoriaMB $processo) MB (meta: 60)"
 
     if ($Servidor) {
-        $janela = [Windows.Automation.AutomationElement]::FromHandle($processo.MainWindowHandle)
-        $campo = [Windows.Automation.ControlType]::Edit
-        $barra = [Windows.Automation.ControlType]::StatusBar
-        Set-Texto (Wait-Elemento $janela { param($e) $e.Name -eq 'Servidor' -and $e.ControlType -eq $campo }) $Servidor
-        Invoke-Botao (Wait-Elemento $janela { param($e) $e.Name -eq 'Conectar' })
+        $janela = $processo.MainWindowHandle
+        $nulo = [IntPtr]::Zero
+        $definirTexto = 0x000C
+        $clicar = 0x00F5
+        $tecla = 0x0100
+        $f5 = [IntPtr]0x74
 
-        $proximo = Wait-Elemento $janela { param($e) $e.Name -in 'Conectar mesmo assim', 'Comando SQL' }
-        if ($proximo.Current.Name -eq 'Conectar mesmo assim') {
-            Write-Host 'O servidor usa certificado próprio, e o aviso apareceu.'
-            Invoke-Botao $proximo
-            $proximo = Wait-Elemento $janela { param($e) $e.Name -eq 'Comando SQL' }
-        }
-
-        Set-Texto $proximo 'SELECT TOP 1000 a.* FROM sys.all_columns a'
-        Invoke-Botao (Wait-Elemento $janela { param($e) $e.Name -like '*Executar' })
-        $fim = Wait-Elemento $janela { param($e) $e.Name -match 'linhas? ·' }
-        Write-Host "Consulta no .exe real: $($fim.Current.Name)"
-        Start-Sleep -Seconds 3
+        [void][Querion.Janela]::SendMessage((Wait-Controle $janela 'EDIT|'), $definirTexto, $nulo, $Servidor)
+        [void][Querion.Janela]::PostMessage((Wait-Controle $janela 'BUTTON|Conectar'), $clicar, $nulo, $nulo)
+        [void](Wait-Controle $janela 'SysTabControl32|*')
+        $editor = Wait-Controle $janela 'EDIT|'
+        [void][Querion.Janela]::SendMessage($editor, $definirTexto, $nulo, 'SELECT TOP 1000 * FROM sys.all_columns')
+        [void][Querion.Janela]::PostMessage($editor, $tecla, $f5, $nulo)
+        Start-Sleep -Seconds 4
+        Save-Captura $processo '8-exe-real'
         Write-Host "Memória com uma conexão e 1.000 linhas: $(Get-MemoriaMB $processo) MB (meta: 60)"
     }
 }

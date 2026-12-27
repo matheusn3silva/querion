@@ -107,7 +107,8 @@ internal sealed class QueryView : UserControl
 
     public event Action? DisconnectRequested;
 
-    private bool IsRunning => run?.Outcome == QueryOutcome.Running;
+    /// <summary>Vai até a tela mostrar o fim da execução, e não só até a execução terminar.</summary>
+    private bool IsRunning => refresh.Enabled;
 
     public void FocusEditor() => editor.Focus();
 
@@ -192,6 +193,8 @@ internal sealed class QueryView : UserControl
 
         // Lido antes do conteúdo: se já terminou aqui, tudo o que chegou aparece nesta passada.
         var outcome = run.Outcome;
+        if (outcome != QueryOutcome.Running) refresh.Stop();
+
         var results = run.Results;
         for (var i = resultChoice.Items.Count; i < results.Count; i++) resultChoice.Items.Add($"Resultado {i + 1}");
         if (resultChoice.SelectedIndex < 0 && results.Count > 0) resultChoice.SelectedIndex = 0;
@@ -204,7 +207,6 @@ internal sealed class QueryView : UserControl
             return;
         }
 
-        refresh.Stop();
         var problem = outcome is QueryOutcome.Failed or QueryOutcome.Blocked;
         if (problem || results.Count == 0) output.SelectedTab = messagePage;
         UpdateState();
