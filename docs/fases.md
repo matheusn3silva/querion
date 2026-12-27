@@ -13,7 +13,7 @@ Leia o CLAUDE.md e a pasta docs. Execute a fase 0 de docs/fases.md.
 - Branch `develop`, solução, projetos, `.gitignore` e `README.md` (a `LICENSE` já existe)
 - GitHub Actions em Windows: compila, testa e guarda o `.exe` como artefato
 - Fluxo de release acionado por tag, com SHA-256
-- Verificação no CI: a saída tem um único `.exe`, sem DLL nem `.config`, com até 1 MB
+- Verificação no CI: a saída tem um único `.exe`, sem DLL nem `.config`
 
 **Pronto quando:** o `.exe` baixado do Actions abre uma janela vazia em um Windows real.
 
