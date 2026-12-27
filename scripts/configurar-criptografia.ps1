@@ -29,7 +29,7 @@ if ($Cenario -in 'confiavel', 'strict') {
     $certificado = $servidor.Thumbprint.ToLowerInvariant()
 }
 
-"Opções do servidor: $((Get-Item $chave).Property -join ', ')"
+"Antes: ForceEncryption=$((Get-ItemProperty $chave).ForceEncryption) ForceStrict=$((Get-ItemProperty $chave).ForceStrict)"
 Set-ItemProperty $chave Certificate $certificado
 Set-ItemProperty $chave ForceEncryption ([int]($Cenario -eq 'exigida')) -Type DWord
 Set-ItemProperty $chave ForceStrict ([int]($Cenario -eq 'strict')) -Type DWord

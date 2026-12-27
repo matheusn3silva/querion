@@ -71,7 +71,8 @@ public sealed class EncryptionTests
         RequireScenario("strict");
         var settings = CreateSettings(withPassword: true);
         var error = await FailAsync(trustsAnyCertificate ? settings.TrustingAnyCertificate() : settings);
-        StringAssert.Contains(error.Title + " " + error.Advice, "Strict");
+        Assert.AreEqual("O servidor encerrou a conexão antes do login", error.Title);
+        StringAssert.Contains(error.Advice, "“Strict”");
     }
 
     /// <summary>Confere a criptografia pelo lado do servidor, e o fluxo inteiro de uma alteração.</summary>

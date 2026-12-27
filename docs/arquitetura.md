@@ -26,7 +26,7 @@ O .NET Framework já vem no Windows 10 (desde 1607), no 11 e no Server 2016 ou m
 | C++ | Não medido | Bem leve, mas erro de memória vira falha de segurança e o desenvolvimento é mais lento |
 | Electron | Não medido | Carrega um navegador inteiro |
 
-**O que aceitamos em troca:** o .NET Framework recebe correções de segurança, mas não novidades. O driver do Windows não tem o modo `Encrypt=Strict` do SQL Server 2022 (confirmado na fase 1). Se um cliente exigir, avalie `Microsoft.Data.SqlClient`.
+**O que aceitamos em troca:** o .NET Framework recebe correções de segurança, mas não novidades. O driver do Windows não tem o modo `Encrypt=Strict`, do SQL Server 2022 em diante; ver "Criptografia da conexão".
 
 **Por que alvo 4.6.2 se o suporte dela termina em 12/01/2027:** o alvo é a versão mínima, não a que roda. As versões 4.x se substituem no lugar, então em um Windows 11 o programa roda sobre a 4.8.1. O fim de suporte atinge o Server 2016 como um todo, na mesma data.
 
@@ -88,6 +88,19 @@ querion/
 - **Início:** se o .NET Framework instalado for menor que 4.6.2, mostrar mensagem clara em vez de quebrar.
 - **Projeto:** formato SDK (`Microsoft.NET.Sdk`, `net462`), com `GenerateSupportedRuntime` e `AutoGenerateBindingRedirects` em `false`, para não gerar `.config` ao lado do `.exe`. Referencie `System.Windows.Forms` com `<Reference>`, em vez de `UseWindowsForms`. Essa combinação foi testada e compila em Linux com o SDK 8; o projeto usa o SDK 10, porque o suporte do 8 acabou em 10/11/2026. Manifesto com `asInvoker` e suporte a DPI.
 - **Conexões salvas:** `%APPDATA%\Querion\conexoes.json`, com a senha protegida por DPAPI (`CurrentUser`) e amarrada ao servidor e ao usuário: trocar um deles no arquivo ou na tela invalida a senha. O leitor de JSON é próprio e pequeno, porque os do .NET Framework demoram a carregar na abertura.
+
+## Criptografia da conexão
+
+O fluxo "Servidores recentes" do GitHub Actions instala o SQL Server 2022 e o 2025 e testa cada situação. Quem confirma a criptografia é o servidor (`sys.dm_exec_connections`).
+
+| Servidor | O que o Querion faz |
+|---|---|
+| Certificado criado pelo próprio servidor (padrão) | Avisa que não confirmou a identidade. Com "Conectar mesmo assim", conecta criptografado. É o "Confiar no certificado do servidor" do SSMS |
+| Criptografia obrigatória (`Force Encryption`) | Igual |
+| Certificado de autoridade em que o Windows confia | Conecta criptografado, sem pergunta |
+| Só aceita Strict (`Force Strict Encryption`) | **Não conecta.** Explica o motivo |
+
+O modo Strict só existe no `Microsoft.Data.SqlClient`, uma dependência nova com DLL nativa, que não cabe em um `.exe` só sem extrair arquivo para o disco. Reavalie se um cliente exigir.
 
 ## Assinatura
 
