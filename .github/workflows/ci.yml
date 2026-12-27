@@ -35,7 +35,7 @@ jobs:
         run: dotnet build -c Release "-p:Version=$env:VERSAO"
 
       - name: Ligar o LocalDB
-        run: sqllocaldb start MSSQLLocalDB
+        run: ./scripts/ligar-localdb.ps1
 
       - name: Ligar o PostgreSQL
         run: ./scripts/ligar-postgres.ps1
@@ -95,10 +95,7 @@ jobs:
         run: dotnet build -c Release
 
       - name: Ligar o LocalDB
-        run: |
-          sqllocaldb start MSSQLLocalDB
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          sqllocaldb info MSSQLLocalDB
+        run: ./scripts/ligar-localdb.ps1
 
       - name: Ligar o PostgreSQL
         run: ./scripts/ligar-postgres.ps1
