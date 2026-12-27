@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -249,25 +250,19 @@ internal sealed class OraSession : IDisposable
     /// Fecha a sessão sem gravar nada. No Oracle, a despedida grava o que estiver pendente. Por isso ela só é enviada
     /// depois que o servidor confirma que desfez. Se algo der errado, a conexão cai, e o servidor desfaz.
     /// </summary>
+    /// <remarks>
+    /// Pode levar alguns segundos. Um comando em andamento é cancelado antes: se a conexão só caísse, o servidor
+    /// continuaria executando, com as tabelas presas.
+    /// </remarks>
     public void Dispose()
     {
         const int patience = 2000;
-        bool isIdle;
-        lock (gate)
-        {
-            isIdle = isOpen && !isBusy;
-            if (isIdle)
-            {
-                isBusy = true;
-                isInterrupted = false;
-            }
-        }
-
         try
         {
-            if (isOpen) socket.SendTimeout = socket.ReceiveTimeout = patience;
-            if (isIdle)
+            RequestCancel();
+            if (WaitUntilIdle(patience))
             {
+                socket.SendTimeout = socket.ReceiveTimeout = patience;
                 WriteFunction(15);
                 Exchange(_ => false);
                 if (failure is null && !HasTransaction)
@@ -275,11 +270,6 @@ internal sealed class OraSession : IDisposable
                     WriteFunction(9);
                     stream.Send();
                 }
-            }
-            else
-            {
-                // Sem este pedido, o servidor só perceberia a queda no fim do comando, com as tabelas presas até lá.
-                RequestCancel();
             }
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException or SocketException or OraException or OraConnectionException)
@@ -320,6 +310,29 @@ internal sealed class OraSession : IDisposable
     private void Leave()
     {
         lock (gate) isBusy = false;
+    }
+
+    /// <summary>Espera o comando em andamento terminar e ocupa a sessão.</summary>
+    private bool WaitUntilIdle(int milliseconds)
+    {
+        var watch = Stopwatch.StartNew();
+        while (isOpen)
+        {
+            lock (gate)
+            {
+                if (!isBusy)
+                {
+                    isBusy = true;
+                    isInterrupted = false;
+                    return true;
+                }
+            }
+
+            if (watch.ElapsedMilliseconds > milliseconds) return false;
+            Thread.Sleep(20);
+        }
+
+        return false;
     }
 
     private void ExecuteFunction(byte function)

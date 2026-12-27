@@ -91,7 +91,9 @@ internal sealed class Relay : IDisposable
         }
         catch (Exception error) when (error is SocketException or ObjectDisposedException)
         {
+            // A queda de um lado chega ao outro, como em uma conexão direta.
             Record($"{name} caiu: {error.Message}");
+            to.Dispose();
         }
     }
 
