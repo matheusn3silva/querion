@@ -20,8 +20,8 @@ if ($Cenario -in 'confiavel', 'strict') {
         $autoridade = New-SelfSignedCertificate -Subject $nome -CertStoreLocation $pessoal -KeyUsage CertSign, CRLSign `
             -TextExtension '2.5.29.19={critical}{text}CA=true'
         $arquivo = Join-Path $env:RUNNER_TEMP 'autoridade.cer'
-        [void](Export-Certificate $autoridade -FilePath $arquivo)
-        [void](Import-Certificate $arquivo -CertStoreLocation 'Cert:\LocalMachine\Root')
+        [void](Export-Certificate -Cert $autoridade -FilePath $arquivo)
+        [void](Import-Certificate -FilePath $arquivo -CertStoreLocation 'Cert:\LocalMachine\Root')
         $servidor = New-SelfSignedCertificate -Subject 'CN=localhost' -DnsName 'localhost' -CertStoreLocation $pessoal -Signer $autoridade `
             -KeySpec KeyExchange -Provider 'Microsoft RSA SChannel Cryptographic Provider' -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.1'
     }
