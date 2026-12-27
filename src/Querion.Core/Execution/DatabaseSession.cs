@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Querion.Core.Sql;
@@ -21,10 +20,10 @@ internal sealed class DatabaseSession : IDisposable
     /// <summary>Tempo para o servidor confirmar o cancelamento antes de a conexão ser abandonada.</summary>
     private static readonly TimeSpan CancelGrace = TimeSpan.FromMilliseconds(800);
 
-    /// <summary>Memória máxima dos resultados de uma execução.</summary>
-    private const long MaximumBytes = 100L * 1024 * 1024;
-
-    private const int MaximumResults = 100;
+    /// <summary>
+    /// O mesmo, com alteração pendente. É maior porque abandonar a conexão perde a alteração.
+    /// </summary>
+    private static readonly TimeSpan PendingCancelGrace = TimeSpan.FromSeconds(10);
 
     private readonly IDatabaseProvider provider;
     private readonly object gate = new();
@@ -32,6 +31,9 @@ internal sealed class DatabaseSession : IDisposable
     private QueryRun? current;
     private Task changingDatabase = Task.CompletedTask;
     private DateTime lastUse = DateTime.UtcNow;
+    private volatile PendingChange? pending;
+    private Timer? undoTimer;
+    private bool hasTemporaryTables;
     private volatile bool disposed;
 
     private DatabaseSession(
@@ -55,6 +57,15 @@ internal sealed class DatabaseSession : IDisposable
 
     /// <summary>Bancos que o usuário pode abrir.</summary>
     public IReadOnlyList<string> Databases { get; }
+
+    /// <summary>Tempo para o usuário decidir antes de a alteração ser desfeita sozinha.</summary>
+    public TimeSpan ConfirmationLimit { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>Alteração à espera de confirmação, ou nulo.</summary>
+    public PendingChange? Pending => pending;
+
+    /// <summary>Como terminou a última alteração pendente.</summary>
+    public ChangeEnding? LastEnding { get; private set; }
 
     /// <summary>Conecta e, se for cancelado, devolve o controle na hora, mesmo sem resposta da rede.</summary>
     public static async Task<DatabaseSession> ConnectAsync(
@@ -101,30 +112,40 @@ internal sealed class DatabaseSession : IDisposable
     /// <summary>Outra sessão com os mesmos dados. Só conecta quando executar algo.</summary>
     public DatabaseSession Clone() => new(provider, Settings, null, Database, Databases);
 
-    /// <summary>Fecha a conexão parada há mais tempo que o limite. A próxima execução reconecta.</summary>
+    /// <summary>
+    /// Fecha a conexão parada há mais tempo que o limite. A próxima execução reconecta. Não fecha se isso
+    /// perder uma alteração pendente ou uma tabela temporária.
+    /// </summary>
     public void CloseIfIdle(TimeSpan limit)
     {
         lock (gate)
         {
             if (current?.Completion.IsCompleted == false || !changingDatabase.IsCompleted) return;
+            if (pending is not null || hasTemporaryTables) return;
             if (DateTime.UtcNow - lastUse >= limit) CloseConnection();
         }
     }
 
     /// <summary>
-    /// Executa um script. Nesta versão, só aceita SELECT: se houver qualquer outro comando, nada é
-    /// enviado ao servidor.
+    /// Executa um script. O que altera dados roda em uma transação do programa e fica em
+    /// <see cref="Pending"/> até o usuário decidir.
     /// </summary>
-    /// <param name="firstLine">Linha do editor em que o script começa, para os erros.</param>
-    public QueryRun Start(string script, int firstLine, int rowLimit)
+    public QueryRun Start(ScriptPlan plan, int rowLimit)
     {
         lock (gate)
         {
             if (current?.Outcome == QueryOutcome.Running) throw new InvalidOperationException("Já existe uma execução em andamento.");
 
             var run = new QueryRun();
+            var change = pending;
+            if (FindRefusal(plan, change) is { } refusal)
+            {
+                run.Finish(QueryOutcome.Blocked, refusal);
+                return run;
+            }
+
             current = run;
-            run.Completion = Task.Run(() => ExecuteAsync(run, script, firstLine, rowLimit));
+            run.Completion = Task.Run(() => RunAsync(run, plan, rowLimit, change));
             return run;
         }
     }
@@ -139,17 +160,30 @@ internal sealed class DatabaseSession : IDisposable
         if (run is null || run.Outcome != QueryOutcome.Running) return;
 
         _ = Task.Run(run.Cancel);
-        var finished = await Task.WhenAny(run.Completion, Task.Delay(CancelGrace)).ConfigureAwait(false);
+        var grace = pending is null ? CancelGrace : PendingCancelGrace;
+        var finished = await Task.WhenAny(run.Completion, Task.Delay(grace)).ConfigureAwait(false);
         if (finished == run.Completion) return;
 
-        run.Finish(QueryOutcome.Cancelled, "Consulta cancelada. O servidor demorou a responder, então a conexão foi encerrada.");
-        CloseConnection();
+        lock (gate)
+        {
+            if (run.Completion.IsCompleted) return;
+            run.Finish(QueryOutcome.Cancelled, "Consulta cancelada. O servidor demorou a responder, então a conexão foi encerrada.");
+            LosePending();
+            CloseConnection();
+        }
     }
+
+    /// <summary>Grava a alteração pendente.</summary>
+    public Task<ChangeEnding> ConfirmAsync() => EndAsync(ChangeResult.Saved);
+
+    /// <summary>Desfaz a alteração pendente.</summary>
+    public Task<ChangeEnding> UndoAsync() => EndAsync(ChangeResult.Undone);
 
     public Task ChangeDatabaseAsync(string database, CancellationToken token)
     {
         lock (gate)
         {
+            if (pending is not null) throw new InvalidOperationException("Há uma alteração à espera de confirmação.");
             changingDatabase = Task.Run(async () =>
             {
                 var open = await EnsureOpenAsync(_ => { }, token).ConfigureAwait(false);
@@ -163,9 +197,11 @@ internal sealed class DatabaseSession : IDisposable
 
     public DatabaseError Describe(Exception error) => provider.Describe(error, Database);
 
+    /// <summary>Fecha a conexão. O servidor desfaz o que não foi gravado.</summary>
     public void Dispose()
     {
         disposed = true;
+        undoTimer?.Dispose();
         var run = current;
         if (run is not null) _ = Task.Run(run.Cancel);
         CloseConnection();
@@ -174,6 +210,7 @@ internal sealed class DatabaseSession : IDisposable
     private void CloseConnection()
     {
         var closing = Interlocked.Exchange(ref connection, null);
+        hasTemporaryTables = false;
 
         // Fechar pode esperar pela rede.
         if (closing is not null) _ = Task.Run(closing.Dispose);
@@ -197,41 +234,31 @@ internal sealed class DatabaseSession : IDisposable
         return opened;
     }
 
-    private async Task ExecuteAsync(QueryRun run, string script, int firstLine, int rowLimit)
+    private static QueryNote? FindRefusal(ScriptPlan plan, PendingChange? change)
     {
-        var line = firstLine;
+        if (plan.Problem is { } problem) return problem;
+        if (change?.Ending is not null)
+        {
+            return new QueryNote("A alteração está sendo encerrada", "Espere terminar e execute de novo.");
+        }
+
+        if (change is not null && plan.Mode != ScriptMode.ReadOnly)
+        {
+            return new QueryNote(
+                "Há uma alteração à espera da sua decisão",
+                "Confirme ou desfaça a alteração antes. Para conferir, selecione só o SELECT.");
+        }
+
+        return plan.IsAuthorized ? null : new QueryNote("O script não foi executado", "Ele precisa da sua autorização.");
+    }
+
+    private async Task RunAsync(QueryRun run, ScriptPlan plan, int rowLimit, PendingChange? change)
+    {
         try
         {
-            var batches = BatchSplitter.Split(script);
-            if (batches.Count == 0)
-            {
-                run.Finish(QueryOutcome.Blocked, new QueryProblem("Não há nada para executar", "Escreva um comando no editor e tente de novo."));
-                return;
-            }
-
-            if (FindForbidden(batches, firstLine) is { } forbidden)
-            {
-                run.Finish(QueryOutcome.Blocked, forbidden);
-                return;
-            }
-
-            var open = await EnsureOpenAsync(run.AddMessage, run.Token).ConfigureAwait(false);
-            var budget = new ReadBudget(rowLimit);
-            foreach (var batch in batches)
-            {
-                line = firstLine + batch.FirstLine - 1;
-                for (var i = 0; i < batch.Repeat; i++)
-                {
-                    run.Token.ThrowIfCancellationRequested();
-                    await ExecuteBatchAsync(run, open, batch.Text, budget).ConfigureAwait(false);
-                    if (!budget.IsExhausted) continue;
-
-                    run.Finish(QueryOutcome.Completed, "O resultado ficou grande demais e a leitura parou. O resto do script não foi executado.");
-                    return;
-                }
-            }
-
-            run.Finish(QueryOutcome.Completed);
+            if (change is not null) await CheckAsync(run, plan, rowLimit, change).ConfigureAwait(false);
+            else if (plan.Mode == ScriptMode.Transaction) await ChangeAsync(run, plan, rowLimit).ConfigureAwait(false);
+            else await ReadAsync(run, plan, rowLimit).ConfigureAwait(false);
         }
         catch (Exception) when (run.Token.IsCancellationRequested)
         {
@@ -239,10 +266,7 @@ internal sealed class DatabaseSession : IDisposable
         }
         catch (Exception error)
         {
-            var described = Describe(error);
-            run.Finish(
-                QueryOutcome.Failed,
-                new QueryProblem(described.Title, described.Advice, described.Original, line + described.Line - 1));
+            run.Finish(QueryOutcome.Failed, Explain(error, 1));
         }
         finally
         {
@@ -250,144 +274,271 @@ internal sealed class DatabaseSession : IDisposable
         }
     }
 
-    private static QueryProblem? FindForbidden(List<SqlBatch> batches, int firstLine)
+    private async Task ReadAsync(QueryRun run, ScriptPlan plan, int rowLimit)
     {
-        foreach (var batch in batches)
+        var open = await EnsureOpenAsync(run.AddMessage, run.Token).ConfigureAwait(false);
+        if (plan.UsesTemporary) hasTemporaryTables = true;
+        var runner = new ScriptRunner(run, open, plan, rowLimit);
+        try
         {
-            foreach (var statement in SqlClassifier.Classify(batch.Text))
-            {
-                if (statement.Kind == SqlStatementKind.Select) continue;
-
-                var line = firstLine + batch.FirstLine - 1 + BatchSplitter.LineAt(batch.Text, statement.Position) - 1;
-                return new QueryProblem(
-                    $"{statement.Command} não é permitido nesta versão",
-                    "Por enquanto, o Querion só executa consultas (SELECT). Nada deste script foi executado.",
-                    line: line);
-            }
+            await runner.RunAsync().ConfigureAwait(false);
         }
-
-        return null;
-    }
-
-    private static async Task ExecuteBatchAsync(QueryRun run, DbConnection connection, string sql, ReadBudget budget)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-
-        // Sem tempo limite: quem decide parar é o usuário.
-        command.CommandTimeout = 0;
-
-        using var reader = await command.ExecuteReaderAsync(run.Token).ConfigureAwait(false);
-        do
+        catch (Exception error) when (!run.Token.IsCancellationRequested)
         {
-            if (reader.FieldCount == 0) continue;
-
-            var result = new ResultSet(ReadColumns(reader));
-            run.AddResult(result);
-            if (await ReadRowsAsync(run, reader, result, budget).ConfigureAwait(false)) continue;
-
-            // Sem este cancelamento, fechar a leitura esperaria todas as linhas restantes.
-            // Atenção na fase 3: ele também interrompe os comandos seguintes do lote.
-            command.Cancel();
+            run.Finish(QueryOutcome.Failed, Explain(error, runner.CurrentLine));
             return;
         }
-        while (await reader.NextResultAsync(run.Token).ConfigureAwait(false));
+
+        run.Finish(QueryOutcome.Completed);
     }
 
-    /// <returns>Falso quando parou antes do fim por causa de um limite.</returns>
-    private static async Task<bool> ReadRowsAsync(QueryRun run, DbDataReader reader, ResultSet result, ReadBudget budget)
+    /// <summary>Executa a alteração na transação do programa e deixa a decisão para o usuário.</summary>
+    private async Task ChangeAsync(QueryRun run, ScriptPlan plan, int rowLimit)
     {
-        budget.Results++;
-        while (await reader.ReadAsync(run.Token).ConfigureAwait(false))
+        var open = await EnsureOpenAsync(run.AddMessage, run.Token).ConfigureAwait(false);
+        if (plan.UsesTemporary) hasTemporaryTables = true;
+        var runner = new ScriptRunner(run, open, plan, rowLimit);
+        TransactionState started;
+        TransactionState ended;
+        bool changedNothing;
+        try
         {
-            if (result.RowCount == budget.RowLimit || budget.IsExhausted)
+            started = await provider.BeginTransactionAsync(open, run.Token).ConfigureAwait(false);
+            await runner.RunAsync().ConfigureAwait(false);
+            ended = await provider.ReadTransactionAsync(open, run.Token).ConfigureAwait(false);
+            run.Token.ThrowIfCancellationRequested();
+
+            // Uma procedure pode alterar algo sem informar a contagem.
+            changedNothing = plan.IsPredictable && runner.AffectedRows == 0 && ended.Id == started.Id;
+            if (!ended.IsOpen || changedNothing) await provider.RollbackAsync(open, CancellationToken.None).ConfigureAwait(false);
+            Database = open.Database;
+        }
+        catch (Exception error)
+        {
+            await RollbackOrCloseAsync(open).ConfigureAwait(false);
+            var safe = plan.IsPredictable
+                ? "A alteração foi desfeita. Nada foi gravado."
+                : "O Querion desfez o que ainda dava, mas uma procedure pode ter gravado algo antes. Confira com um SELECT.";
+            if (run.Token.IsCancellationRequested)
             {
-                result.IsPartial = true;
-                run.AddMessage(string.Format(
-                    CultureInfo.CurrentCulture,
-                    "Mostrando as primeiras {0:N0} linhas. A leitura parou aqui, e o que vinha depois neste lote não aparece.",
-                    result.RowCount));
-                return false;
+                run.Finish(QueryOutcome.Cancelled, new QueryNote("Execução cancelada", safe, isProblem: !plan.IsPredictable));
+                return;
             }
 
-            var row = new object?[reader.FieldCount];
-            for (var i = 0; i < row.Length; i++)
-            {
-                row[i] = ReadCell(reader, i);
-                budget.Bytes += SizeOf(row[i]);
-                if (result.HasCutValue || !MayBeCut(row[i])) continue;
+            var reason = Explain(error, runner.CurrentLine);
+            run.Finish(QueryOutcome.Failed, new QueryNote(reason.Title, $"{reason.Advice} {safe}".Trim(), reason.Original, reason.Line));
+            return;
+        }
 
-                result.HasCutValue = true;
-                run.AddMessage("Há valores com mais de 1 MB. Eles foram cortados nesse tamanho.");
+        if (!ended.IsOpen)
+        {
+            run.Finish(QueryOutcome.Completed, DescribeClosedTransaction(plan));
+            return;
+        }
+
+        if (changedNothing)
+        {
+            run.Finish(QueryOutcome.Completed, new QueryNote("Nenhuma linha foi alterada", "Não há nada para confirmar.", isProblem: false));
+            return;
+        }
+
+        var rows = plan.IsPredictable || runner.AffectedRows > 0 ? runner.AffectedRows : null;
+        var change = new PendingChange(
+            rows, !plan.IsPredictable, plan.Table, Database, ended.Id != started.Id, ended.Id, ConfirmationLimit) { CanConfirm = !ended.IsDoomed };
+        lock (gate)
+        {
+            if (disposed || !ReferenceEquals(connection, open)) return;
+            pending = change;
+            undoTimer = new Timer(_ => _ = EndAsync(ChangeResult.TimedOut), null, ConfirmationLimit, Timeout.InfiniteTimeSpan);
+        }
+
+        run.Finish(QueryOutcome.Completed, DescribePending(change));
+    }
+
+    /// <summary>SELECT de conferência, dentro da transação que ainda espera a decisão.</summary>
+    private async Task CheckAsync(QueryRun run, ScriptPlan plan, int rowLimit, PendingChange change)
+    {
+        Exception? failure = null;
+        TransactionState? state = null;
+        var line = 1;
+        var open = connection;
+        if (open?.State == ConnectionState.Open)
+        {
+            var runner = new ScriptRunner(run, open, plan, rowLimit);
+            try
+            {
+                await provider.PrepareCheckAsync(open, run.Token).ConfigureAwait(false);
+                await runner.RunAsync().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                failure = error;
+                line = runner.CurrentLine;
             }
 
-            result.Add(row);
+            state = await TryReadTransactionAsync(open).ConfigureAwait(false);
         }
 
-        run.AddMessage(string.Format(CultureInfo.CurrentCulture, result.RowCount == 1 ? "1 linha" : "{0:N0} linhas", result.RowCount));
-        return true;
-    }
-
-    private static ResultColumn[] ReadColumns(DbDataReader reader)
-    {
-        var columns = new ResultColumn[reader.FieldCount];
-        for (var i = 0; i < columns.Length; i++)
+        // Um erro no SELECT pode desfazer a alteração sem ninguém pedir. Por isso, confere sempre.
+        if (state is not { IsOpen: true } alive || alive.Id != change.TransactionId)
         {
-            columns[i] = new ResultColumn(reader.GetName(i), reader.GetDataTypeName(i));
+            lock (gate)
+            {
+                if (ReferenceEquals(pending, change)) LosePending();
+            }
+
+            var reason = failure is null ? null : Describe(failure).Original;
+            run.Finish(
+                QueryOutcome.Failed,
+                new QueryNote("A consulta falhou e o servidor desfez a alteração", new ChangeEnding(ChangeResult.Lost, change).Advice, reason));
+            return;
         }
 
-        return columns;
+        if (alive.IsDoomed) change.CanConfirm = false;
+        if (run.Token.IsCancellationRequested) run.Finish(QueryOutcome.Cancelled, "Consulta cancelada. A alteração continua à espera da sua decisão.");
+        else if (failure is not null) run.Finish(QueryOutcome.Failed, Explain(failure, line));
+        else run.Finish(QueryOutcome.Completed);
     }
 
-    private static object? ReadCell(DbDataReader reader, int column)
+    /// <summary>Encerra a alteração pendente. Só o primeiro pedido vale; os outros recebem a mesma resposta.</summary>
+    private Task<ChangeEnding> EndAsync(ChangeResult wanted)
+    {
+        lock (gate)
+        {
+            if (pending is not { } change)
+            {
+                return LastEnding is { } last
+                    ? Task.FromResult(last)
+                    : throw new InvalidOperationException("Não há alteração à espera de confirmação.");
+            }
+
+            return change.Ending ??= Task.Run(() => EndAsync(change, wanted));
+        }
+    }
+
+    private async Task<ChangeEnding> EndAsync(PendingChange change, ChangeResult wanted)
+    {
+        // O SELECT de conferência usa a mesma conexão. Se ele não parar, a conexão é abandonada.
+        await StopAsync().ConfigureAwait(false);
+        lock (gate)
+        {
+            if (!ReferenceEquals(pending, change)) return LastEnding!;
+        }
+
+        var result = ChangeResult.Lost;
+        var open = connection;
+        if (open?.State == ConnectionState.Open)
+        {
+            if (wanted == ChangeResult.Saved)
+            {
+                result = await SaveAsync(open, change).ConfigureAwait(false);
+            }
+            else
+            {
+                await RollbackOrCloseAsync(open).ConfigureAwait(false);
+                result = wanted;
+            }
+        }
+
+        lock (gate)
+        {
+            lastUse = DateTime.UtcNow;
+            return ReferenceEquals(pending, change) ? ClosePending(change, result) : LastEnding!;
+        }
+    }
+
+    private async Task<ChangeResult> SaveAsync(DbConnection open, PendingChange change)
+    {
+        // Confirma que a transação ainda é a mesma que o usuário viu.
+        if (await TryReadTransactionAsync(open).ConfigureAwait(false) is not { } state)
+        {
+            CloseConnection();
+            return ChangeResult.Lost;
+        }
+
+        if (!state.IsOpen || state.Id != change.TransactionId || state.IsDoomed)
+        {
+            await RollbackOrCloseAsync(open).ConfigureAwait(false);
+            return state.IsDoomed ? ChangeResult.Undone : ChangeResult.Lost;
+        }
+
+        try
+        {
+            await provider.CommitAsync(open, CancellationToken.None).ConfigureAwait(false);
+            return ChangeResult.Saved;
+        }
+        catch (Exception)
+        {
+            CloseConnection();
+            return ChangeResult.Unknown;
+        }
+    }
+
+    private async Task<TransactionState?> TryReadTransactionAsync(DbConnection open)
     {
         try
         {
-            return reader.GetValue(column) is var value && value is DBNull ? null : value;
+            using var timeout = new CancellationTokenSource(PendingCancelGrace);
+            return await provider.ReadTransactionAsync(open, timeout.Token).ConfigureAwait(false);
         }
-        catch (OverflowException)
+        catch (Exception)
         {
-            // O decimal do banco vai até 38 dígitos; o do .NET, até 28.
-            return reader.GetProviderSpecificValue(column).ToString();
-        }
-        catch (Exception error) when (error is FileNotFoundException or FileLoadException or TypeLoadException)
-        {
-            // Tipos como geography dependem de uma DLL que não vem no Windows.
-            return ReadBytes(reader, column);
+            return null;
         }
     }
 
-    private static byte[]? ReadBytes(DbDataReader reader, int column)
+    /// <summary>Desfaz. Se não conseguir, fecha a conexão, e o servidor desfaz por conta própria.</summary>
+    private async Task RollbackOrCloseAsync(DbConnection open)
     {
-        if (reader.IsDBNull(column)) return null;
-        var bytes = new byte[reader.GetBytes(column, 0, null, 0, 0)];
-        reader.GetBytes(column, 0, bytes, 0, bytes.Length);
-        return bytes;
+        try
+        {
+            await provider.RollbackAsync(open, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            if (ReferenceEquals(connection, open)) CloseConnection();
+        }
     }
 
-    private static long SizeOf(object? value) => value switch
+    private void LosePending()
     {
-        string text => text.Length * 2L,
-        byte[] bytes => bytes.Length,
-        _ => 16,
-    };
+        if (pending is { } change) ClosePending(change, ChangeResult.Lost);
+    }
 
-    /// <summary>Um varchar no limite tem um caractere por byte; um nvarchar, um a cada dois.</summary>
-    private static bool MayBeCut(object? value) => value switch
+    private ChangeEnding ClosePending(PendingChange change, ChangeResult result)
     {
-        string text => text.Length is MaximumValueBytes or MaximumValueBytes / 2,
-        byte[] bytes => bytes.Length == MaximumValueBytes,
-        _ => false,
-    };
+        var ending = new ChangeEnding(result, change);
+        LastEnding = ending;
+        pending = null;
+        undoTimer?.Dispose();
+        undoTimer = null;
+        return ending;
+    }
 
-    private sealed class ReadBudget(int rowLimit)
+    private static QueryNote DescribePending(PendingChange change)
     {
-        public int RowLimit { get; } = rowLimit;
+        var place = change.Table is null ? "" : $" em {change.Table}";
+        var rows = change.DescribeRows();
+        var title = rows is null
+            ? "Executado, e ainda não gravado"
+            : $"{char.ToUpper(rows[0], CultureInfo.CurrentCulture)}{rows.Substring(1)} {(change.Rows == 1 ? "alterada" : "alteradas")}{place}";
+        var advice =
+            "Para conferir, escreva um SELECT, selecione só ele e execute. Enquanto você não decide, o sistema do cliente pode ficar "
+            + "esperando por essas linhas.";
+        return change.MayHaveSaved
+            ? new QueryNote(title, "Atenção: uma procedure encerrou a transação, e parte da alteração pode já ter sido gravada. " + advice)
+            : new QueryNote(title, advice, isProblem: false);
+    }
 
-        public long Bytes { get; set; }
+    private static QueryNote DescribeClosedTransaction(ScriptPlan plan) => plan is { RollsBack: true, IsPredictable: true }
+        ? new QueryNote("O script desfez a própria alteração", "Ele tem um ROLLBACK. Nada foi gravado.", isProblem: false)
+        : new QueryNote(
+            "Os dados podem já ter sido gravados",
+            "O script encerrou a transação antes da sua confirmação, então não dá mais para desfazer por aqui. Confira com um SELECT.");
 
-        public int Results { get; set; }
-
-        public bool IsExhausted => Bytes >= MaximumBytes || Results > MaximumResults;
+    private QueryNote Explain(Exception error, int firstLine)
+    {
+        var described = Describe(error);
+        return new QueryNote(described.Title, described.Advice, described.Original, firstLine + described.Line - 1);
     }
 }

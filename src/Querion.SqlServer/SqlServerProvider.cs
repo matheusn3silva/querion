@@ -43,6 +43,71 @@ internal sealed class SqlServerProvider : IDatabaseProvider
     public Task ChangeDatabaseAsync(DbConnection connection, string database, CancellationToken token) =>
         ExecuteAsync(connection, $"USE [{database.Replace("]", "]]")}]", token);
 
+    /// <remarks>
+    /// Os níveis extras protegem de um COMMIT a mais, dentro de um IF ou de uma procedure: ele fecha um nível,
+    /// mas só o último grava. IMPLICIT_TRANSACTIONS faz com que uma alteração depois de um ROLLBACK caia em
+    /// outra transação, em vez de ser gravada direto.
+    /// </remarks>
+    public Task<TransactionState> BeginTransactionAsync(DbConnection connection, CancellationToken token) => ReadStateAsync(
+        connection,
+        """
+        SET XACT_ABORT ON;
+        BEGIN TRAN; BEGIN TRAN; BEGIN TRAN; BEGIN TRAN; BEGIN TRAN;
+        SET IMPLICIT_TRANSACTIONS ON;
+        SELECT @@TRANCOUNT, XACT_STATE(),
+            (SELECT MAX(transaction_id) FROM sys.dm_exec_requests WHERE session_id = @@SPID);
+        """,
+        token);
+
+    // Todo usuário pode ver a própria sessão em sys.dm_exec_requests, sem permissão especial.
+    public Task<TransactionState> ReadTransactionAsync(DbConnection connection, CancellationToken token) => ReadStateAsync(
+        connection,
+        """
+        DECLARE @open int, @state int;
+        SELECT @open = @@TRANCOUNT, @state = XACT_STATE();
+        SET IMPLICIT_TRANSACTIONS OFF;
+        SELECT @open, @state,
+            (SELECT MAX(transaction_id) FROM sys.dm_exec_requests WHERE session_id = @@SPID);
+        """,
+        token);
+
+    // Com XACT_ABORT ligado, até um cancelamento no SELECT desfaria a alteração. Ver docs/telas.md.
+    public Task PrepareCheckAsync(DbConnection connection, CancellationToken token) =>
+        ExecuteAsync(connection, "SET XACT_ABORT OFF", token);
+
+    public async Task CommitAsync(DbConnection connection, CancellationToken token)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            WHILE @@TRANCOUNT > 0 COMMIT;
+            SET IMPLICIT_TRANSACTIONS OFF;
+            SET XACT_ABORT OFF;
+            SELECT @@TRANCOUNT;
+            """;
+        if (await command.ExecuteScalarAsync(token).ConfigureAwait(false) is not 0)
+        {
+            throw new InvalidOperationException("O servidor não confirmou a gravação.");
+        }
+    }
+
+    public async Task RollbackAsync(DbConnection connection, CancellationToken token)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            IF @@TRANCOUNT > 0 ROLLBACK;
+            SET IMPLICIT_TRANSACTIONS OFF;
+            SET XACT_ABORT OFF;
+            SELECT @@TRANCOUNT;
+            """;
+
+        // Desfazer uma alteração grande demora tanto quanto ela demorou.
+        command.CommandTimeout = 0;
+        if (await command.ExecuteScalarAsync(token).ConfigureAwait(false) is not 0)
+        {
+            throw new InvalidOperationException("O servidor não confirmou que desfez.");
+        }
+    }
+
     public DatabaseError Describe(Exception error, string? database) => SqlServerErrors.Describe(error, database);
 
     internal static SqlConnection CreateConnection(ConnectionSettings settings, string? database)
@@ -68,6 +133,20 @@ internal sealed class SqlServerProvider : IDatabaseProvider
     /// É a única exceção.
     /// </summary>
     private static bool IsLocalDb(string server) => server.StartsWith(@"(localdb)\", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task<TransactionState> ReadStateAsync(DbConnection connection, string sql, CancellationToken token)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+        if (!await reader.ReadAsync(token).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException("O servidor não informou a situação da transação.");
+        }
+
+        long? id = reader.IsDBNull(2) ? null : reader.GetInt64(2);
+        return new TransactionState(reader.GetInt32(0) > 0, Convert.ToInt32(reader.GetValue(1)) < 0, id);
+    }
 
     private static async Task ExecuteAsync(DbConnection connection, string sql, CancellationToken token)
     {

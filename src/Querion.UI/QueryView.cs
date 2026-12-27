@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Querion.Core.Execution;
+using Querion.Core.Sql;
 
 namespace Querion.UI;
 
@@ -20,7 +21,10 @@ internal sealed class QueryView : Panel
 
     private static readonly int[] RowLimits = [100, 1_000, 10_000, 100_000];
 
+    private const string CheckNote = "Este resultado já inclui a alteração, que **ainda não foi gravada**.";
+
     private readonly DatabaseSession session;
+    private readonly string connectionName;
     private readonly FlatButton execute = new("▶  Executar", ButtonKind.Primary) { AccessibleName = "Executar", TabStop = false };
     private readonly FlatButton stop = new("■  Parar", ButtonKind.Danger) { AccessibleName = "Parar", TabStop = false };
     private readonly ComboBox databases = CreateChoice("Banco", 170);
@@ -32,18 +36,32 @@ internal sealed class QueryView : Panel
     private readonly Panel information = new() { BackColor = Theme.Information, Dock = DockStyle.Top, Height = Dpi.Px(43), Visible = false };
     private readonly Label resultLabel = new() { AutoSize = true, ForeColor = Theme.MutedText, Text = "Mostrar" };
     private readonly ComboBox resultChoice = CreateChoice("Resultado mostrado", 150);
-    private readonly Label informationText = new() { AutoSize = true };
+    private readonly RichText informationText = new();
     private readonly ResultGrid grid = new() { AccessibleName = "Resultado", Dock = DockStyle.Fill };
     private readonly MessageView messages = new() { Dock = DockStyle.Fill, Visible = false };
     private readonly Footer footer = new();
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 100 };
+    private readonly System.Windows.Forms.Timer countdown = new() { Interval = 250 };
+    private readonly ConfirmationBand band;
+    private readonly Panel toolbar;
 
     private QueryRun? run;
-    private bool isChangingDatabase;
+
+    /// <summary>Aviso sobre o resultado de um SELECT feito com uma alteração pendente, ou vazio.</summary>
+    private string resultNote = "";
+
+    /// <summary>Alteração mostrada na faixa.</summary>
+    private PendingChange? shownChange;
+
+    /// <summary>Esperando algo que não é uma execução: o aviso, a troca de banco ou a decisão.</summary>
+    private bool isBusy;
 
     public QueryView(OpenedConnection connection)
     {
         session = connection.Session;
+        connectionName = connection.Name;
+        band = new ConfirmationBand(connection.Name) { Visible = false };
+        toolbar = CreateToolbar();
         SuspendLayout();
         BackColor = Theme.Background;
         Dock = DockStyle.Fill;
@@ -55,7 +73,7 @@ internal sealed class QueryView : Panel
         foreach (var limit in RowLimits) limits.Items.Add(limit.ToString("N0", CultureInfo.CurrentCulture));
         limits.SelectedIndex = 1;
 
-        execute.Click += (_, _) => Execute();
+        execute.Click += async (_, _) => await ExecuteAsync();
         stop.Click += async (_, _) => await StopAsync();
         databases.SelectedIndexChanged += async (_, _) => await ChangeDatabaseAsync();
         resultChoice.SelectedIndexChanged += (_, _) => RenderResult();
@@ -64,6 +82,9 @@ internal sealed class QueryView : Panel
         grid.ExportRequested += async () => await ExportAsync();
         messages.LineRequested += editor.GoToLine;
         refresh.Tick += (_, _) => RenderRun();
+        countdown.Tick += (_, _) => RenderPending();
+        band.UndoRequested += async () => await DecideAsync(confirm: false);
+        band.ConfirmRequested += async () => await DecideAsync(confirm: true);
 
         information.Controls.Add(resultLabel);
         information.Controls.Add(resultChoice);
@@ -89,9 +110,9 @@ internal sealed class QueryView : Panel
         split.Panel2.BackColor = Theme.Background;
 
         // Quem usa Dock é posicionado do último para o primeiro.
-        split.Panel2.Controls.AddRange([grid, messages, information, pages, progress]);
+        split.Panel2.Controls.AddRange([grid, messages, information, pages, band, progress]);
         Controls.Add(split);
-        Controls.Add(CreateToolbar());
+        Controls.Add(toolbar);
         Controls.Add(footer);
 
         if (connection.Warning is { } warning)
@@ -104,20 +125,33 @@ internal sealed class QueryView : Panel
         ResumeLayout(true);
     }
 
-    public string EditorText
-    {
-        get => editor.Text;
-        set => editor.Text = value;
-    }
+    /// <summary>Passou a ter, ou deixou de ter, alteração à espera de confirmação.</summary>
+    public event Action? PendingChanged;
+
+    public bool IsPending => shownChange is not null;
+
+    public DatabaseSession Session => session;
 
     private bool IsRunning => refresh.Enabled;
 
+    private string Place => $"{session.Database} ({connectionName})";
+
     public void FocusEditor() => editor.Focus();
 
-    /// <summary>Outra sessão com a mesma conexão, para uma aba nova.</summary>
-    public DatabaseSession CloneSession() => session.Clone();
+    /// <summary>Resolve a alteração pendente, se houver, antes de fechar a aba.</summary>
+    /// <returns>Falso se a aba deve continuar aberta.</returns>
+    public async Task<bool> PrepareToCloseAsync(string tabTitle)
+    {
+        if (session.Pending is not { } change) return true;
+        if (isBusy) return false;
 
-    public void CloseIfIdle(TimeSpan limit) => session.CloseIfIdle(limit);
+        var answer = Warnings.AskToClose(FindForm()!, change, tabTitle);
+        if (answer is not (DialogResult.Yes or DialogResult.No)) return false;
+
+        var confirm = answer == DialogResult.Yes;
+        var ending = await DecideAsync(confirm);
+        return !confirm || ending.Result == ChangeResult.Saved;
+    }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
@@ -125,7 +159,7 @@ internal sealed class QueryView : Panel
         {
             case Keys.F5:
             case Keys.Control | Keys.Enter:
-                Execute();
+                _ = ExecuteAsync();
                 return true;
             case Keys.Escape when IsRunning:
                 _ = StopAsync();
@@ -140,6 +174,7 @@ internal sealed class QueryView : Panel
         if (disposing)
         {
             refresh.Dispose();
+            countdown.Dispose();
             session.Dispose();
         }
 
@@ -162,32 +197,61 @@ internal sealed class QueryView : Panel
         var databaseLabel = new Label { AutoSize = true, ForeColor = Theme.MutedText, Text = "Banco" };
         var limitLabel = new Label { AutoSize = true, ForeColor = Theme.MutedText, Text = "Limite de linhas" };
         bar.Controls.AddRange([execute, stop, separator, databaseLabel, databases, limitLabel, limits]);
-
-        var x = Dpi.Px(12);
-        Place(execute, 8);
-        Place(stop, 16);
-        Place(separator, 12);
-        Place(databaseLabel, 4);
-        Place(databases, 20);
-        Place(limitLabel, 4);
-        Place(limits, 0);
-        return bar;
-
-        void Place(Control control, int gap)
+        bar.Layout += (_, _) =>
         {
-            var width = control is Label { AutoSize: true } ? control.PreferredSize.Width : control.Width;
-            var height = control is Label { AutoSize: true } ? control.PreferredSize.Height : control.Height;
-            control.Location = new Point(x, ((bar.Height - height) / 2) + (control is Label { AutoSize: true } ? Dpi.Px(1) : 0));
-            x += width + Dpi.Px(gap);
-        }
+            var x = Dpi.Px(12);
+            Place(execute, 8);
+            Place(stop, 16);
+            Place(separator, 12);
+            Place(databaseLabel, 4);
+            Place(databases, 20);
+            Place(limitLabel, 4);
+            Place(limits, 0);
+
+            void Place(Control control, int gap)
+            {
+                var offset = control is Label { AutoSize: true } ? Dpi.Px(1) : 0;
+                control.Location = new Point(x, ((bar.Height - control.Height) / 2) + offset);
+                x = control.Right + Dpi.Px(gap);
+            }
+        };
+        return bar;
     }
 
-    private void Execute()
+    private async Task ExecuteAsync()
     {
-        if (IsRunning || isChangingDatabase) return;
+        if (IsRunning || isBusy) return;
 
+        isBusy = true;
+        UpdateState();
         var script = editor.HasSelection ? editor.SelectedText : editor.Text;
         var firstLine = editor.HasSelection ? editor.SelectionFirstLine : 1;
+        var plan = await Task.Run(() => ScriptPlan.Create(script, firstLine));
+        if (IsDisposed) return;
+
+        // Com alteração pendente, a sessão recusa tudo que não for SELECT. Não há o que autorizar.
+        if (plan.Problem is null && !plan.IsAuthorized && session.Pending is null)
+        {
+            var status = footer.Status;
+            footer.Status = "Aguardando você";
+            if (Warnings.AskToRun(FindForm()!, plan, Place)) plan.Authorize();
+            if (IsDisposed) return;
+            footer.Status = status;
+        }
+
+        isBusy = false;
+        if (plan.Problem is null && !plan.IsAuthorized && session.Pending is null)
+        {
+            UpdateState();
+            editor.Focus();
+            return;
+        }
+
+        Start(plan);
+    }
+
+    private void Start(ScriptPlan plan)
+    {
         editor.ErrorLine = null;
         resultChoice.Items.Clear();
         information.Visible = false;
@@ -195,7 +259,8 @@ internal sealed class QueryView : Panel
         messages.Render("", "", "");
         pages.Selected = ResultPage;
 
-        run = session.Start(script, firstLine, RowLimits[limits.SelectedIndex]);
+        resultNote = session.Pending is null ? "" : CheckNote;
+        run = session.Start(plan, RowLimits[limits.SelectedIndex]);
         refresh.Start();
         progress.IsActive = true;
         UpdateState();
@@ -231,6 +296,7 @@ internal sealed class QueryView : Panel
 
         progress.IsActive = false;
         RenderOutcome(outcome, results.Count);
+        RenderPending(isExplained: run.Note is { IsProblem: true });
         UpdateState();
     }
 
@@ -238,27 +304,99 @@ internal sealed class QueryView : Panel
     {
         var log = string.Join(Environment.NewLine, run!.Messages);
         var elapsed = FormatElapsed(run.Elapsed);
-        if (run.Problem is { } problem)
+        if (run.Note is { } note)
         {
-            var before = log.Length > 0 ? log + Environment.NewLine + Environment.NewLine : "";
+            var before = log.Length > 0 && note.Original is not null ? log + Environment.NewLine + Environment.NewLine : log;
             messages.Render(
-                problem.Title,
-                problem.Advice,
-                before + problem.Original,
-                isProblem: true,
-                problem.Line,
-                problem.Original is null ? "" : "Mensagem original do SQL Server");
-            editor.ErrorLine = problem.Line;
-            pages.Selected = MessagePage;
-            footer.Status = outcome == QueryOutcome.Blocked ? "Não executado" : $"Falhou · {elapsed}";
-            return;
+                note.Title,
+                note.Advice,
+                before + note.Original,
+                note.IsProblem,
+                note.Line,
+                note.Original is null ? "" : "Mensagem original do SQL Server");
+            editor.ErrorLine = note.Line;
+            if (note.IsProblem || resultCount == 0) pages.Selected = MessagePage;
+        }
+        else
+        {
+            var isCancelled = outcome == QueryOutcome.Cancelled;
+            messages.Render(
+                isCancelled ? "Consulta cancelada" : "Consulta concluída",
+                isCancelled && resultCount > 0 ? "As linhas que já tinham chegado continuam na grade." : "",
+                log);
+            if (resultCount == 0) pages.Selected = MessagePage;
         }
 
-        var isCancelled = outcome == QueryOutcome.Cancelled;
-        messages.Render(isCancelled ? "Consulta cancelada" : "Consulta concluída", isCancelled ? "As linhas que já tinham chegado continuam na grade." : "", log);
-        if (resultCount == 0) pages.Selected = MessagePage;
-        if (isCancelled) footer.Status = $"Cancelada · {elapsed}";
-        else if (resultCount == 0) footer.Status = elapsed;
+        footer.Status = outcome switch
+        {
+            QueryOutcome.Blocked => "Não executado",
+            QueryOutcome.Failed => $"Falhou · {elapsed}",
+            QueryOutcome.Cancelled => $"Cancelada · {elapsed}",
+            _ when resultCount > 0 => $"{FormatRows(run.Results[resultChoice.SelectedIndex].RowCount)} · {elapsed}",
+            _ => elapsed,
+        };
+        if (session.Pending is not null) footer.Status = $"Transação aberta · {footer.Status}";
+    }
+
+    /// <summary>Mostra, atualiza ou tira a faixa de confirmação.</summary>
+    /// <param name="isExplained">A mensagem na tela já diz que a alteração se perdeu.</param>
+    private void RenderPending(bool isExplained = false)
+    {
+        var change = session.Pending;
+        if (change is not null) band.Render(change, isBusy);
+        if (ReferenceEquals(change, shownChange)) return;
+
+        var isNew = change is not null;
+        shownChange = change;
+        band.Visible = isNew;
+        countdown.Enabled = isNew;
+        if (isNew)
+        {
+            // Só se o usuário está nesta aba: não rouba o foco de outra.
+            if (ContainsFocus) band.FocusSafeButton();
+        }
+        else if (!isBusy && session.LastEnding is { } ending && !(isExplained && ending.Result == ChangeResult.Lost))
+        {
+            // Terminou sem o usuário pedir: acabou o prazo ou a conexão caiu.
+            RenderEnding(ending);
+        }
+
+        UpdateState();
+        PendingChanged?.Invoke();
+    }
+
+    private async Task<ChangeEnding> DecideAsync(bool confirm)
+    {
+        isBusy = true;
+        if (shownChange is not null) band.Render(shownChange, isDeciding: true);
+        UpdateState();
+        var ending = await (confirm ? session.ConfirmAsync() : session.UndoAsync());
+        if (IsDisposed) return ending;
+
+        if (IsRunning) RenderRun();
+        RenderPending();
+        isBusy = false;
+        RenderEnding(ending);
+        UpdateState();
+        if (ContainsFocus || band.ContainsFocus) editor.Focus();
+        return ending;
+    }
+
+    private void RenderEnding(ChangeEnding ending)
+    {
+        messages.Render(ending.Title, ending.Advice, "", ending.IsProblem);
+
+        // As linhas continuam na grade, então o aviso acima delas precisa dizer o que elas são agora.
+        if (resultNote.Length > 0) resultNote = ending.Result == ChangeResult.Saved ? "" : "Este resultado inclui uma alteração que **não foi confirmada**.";
+        RenderResult();
+        pages.Selected = MessagePage;
+        ShowPage();
+        footer.Status = ending.Result switch
+        {
+            ChangeResult.Saved => "Gravado",
+            ChangeResult.Unknown => "Confira no banco",
+            _ => "Desfeito",
+        };
     }
 
     private void RenderResult()
@@ -276,19 +414,20 @@ internal sealed class QueryView : Panel
         grid.Render(result);
         RenderInformation(result, results.Count);
         export.Enabled = !IsRunning && result.RowCount > 0;
-        if (!IsRunning) footer.Status = $"{FormatRows(result.RowCount)} · {FormatElapsed(run.Elapsed)}";
+        if (!IsRunning && !IsPending) footer.Status = $"{FormatRows(result.RowCount)} · {FormatElapsed(run.Elapsed)}";
     }
 
     private void RenderInformation(ResultSet result, int resultCount)
     {
         var parts = new List<string>();
+        if (resultNote.Length > 0) parts.Add(resultNote);
         if (result.IsPartial) parts.Add(string.Format(CultureInfo.CurrentCulture, "Mostrando as primeiras {0:N0} linhas. Há mais no servidor.", result.RowCount));
         if (result.HasCutValue) parts.Add("Valores com mais de 1 MB foram cortados.");
 
         informationText.Text = string.Join(" ", parts);
         resultLabel.Visible = resultChoice.Visible = resultCount > 1;
         information.Visible = resultCount > 1 || parts.Count > 0;
-        var textTop = (information.Height - informationText.PreferredHeight) / 2;
+        var textTop = (information.Height - informationText.Height) / 2;
         resultLabel.Location = new Point(Dpi.Px(12), textTop);
         resultChoice.Location = new Point(resultLabel.Right + Dpi.Px(4), (information.Height - resultChoice.Height) / 2);
         informationText.Location = new Point(resultCount > 1 ? resultChoice.Right + Dpi.Px(12) : Dpi.Px(12), textTop);
@@ -342,9 +481,9 @@ internal sealed class QueryView : Panel
 
     private async Task ChangeDatabaseAsync()
     {
-        if (isChangingDatabase || databases.SelectedItem is not string name || name == session.Database) return;
+        if (isBusy || databases.SelectedItem is not string name || name == session.Database) return;
 
-        isChangingDatabase = true;
+        isBusy = true;
         UpdateState();
         try
         {
@@ -361,7 +500,7 @@ internal sealed class QueryView : Panel
 
         if (IsDisposed) return;
         FillDatabases();
-        isChangingDatabase = false;
+        isBusy = false;
         UpdateState();
         editor.Focus();
     }
@@ -379,8 +518,13 @@ internal sealed class QueryView : Panel
 
     private void UpdateState()
     {
-        var idle = !IsRunning && !isChangingDatabase;
-        execute.Enabled = databases.Enabled = limits.Enabled = idle;
+        var idle = !IsRunning && !isBusy;
+        execute.Enabled = limits.Enabled = idle;
+        databases.Enabled = idle && !IsPending;
+        execute.Text = IsPending ? "▶  Executar SELECT" : "▶  Executar";
+        execute.Kind = IsPending ? ButtonKind.Normal : ButtonKind.Primary;
+        toolbar.PerformLayout();
+        if (!isBusy && databases.SelectedItem as string != session.Database) FillDatabases();
         stop.Enabled = IsRunning;
         export.Enabled = idle && grid.Result?.RowCount > 0;
         footer.Text = $"{session.Settings.Server} · {session.Settings.User ?? $@"{Environment.UserDomainName}\{Environment.UserName}"} · {session.Database}";

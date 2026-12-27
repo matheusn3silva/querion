@@ -17,11 +17,18 @@ internal enum SqlStatementKind
     /// <summary>Muda a estrutura, as permissões ou o servidor.</summary>
     Structure,
 
+    /// <summary>Só mexe em tabela temporária (#nome) ou variável de tabela desta conexão.</summary>
+    Temporary,
+
+    /// <summary>BEGIN TRAN, COMMIT, ROLLBACK ou SAVE TRAN.</summary>
+    Transaction,
+
     /// <summary>Não reconhecido. Trate como perigoso.</summary>
     Unknown,
 }
 
-internal sealed class SqlStatement(SqlStatementKind kind, string command, int position, bool missingWhere = false)
+internal sealed class SqlStatement(
+    SqlStatementKind kind, string command, int position, bool missingWhere = false, string? name = null)
 {
     public SqlStatementKind Kind { get; } = kind;
 
@@ -33,6 +40,9 @@ internal sealed class SqlStatement(SqlStatementKind kind, string command, int po
 
     /// <summary>UPDATE ou DELETE que pode atingir a tabela inteira.</summary>
     public bool MissingWhere { get; } = missingWhere;
+
+    /// <summary>Tabela alterada, só para mostrar, ou nome da transação ou do ponto salvo.</summary>
+    public string? Name { get; } = name;
 }
 
 /// <summary>
@@ -94,7 +104,7 @@ internal sealed class SqlClassifier
     {
         var commandIndex = FindCommand(first);
         var command = WordAt(commandIndex);
-        var kind = KindOf(command);
+        var kind = KindOf(commandIndex, command);
         var shown = command.Length > 0 ? command : TextAt(commandIndex);
         var shownAt = commandIndex;
         var depth = 0;
@@ -152,7 +162,7 @@ internal sealed class SqlClassifier
             if (IsJoinHint(i, word) || IsPaging(i, word) || IsQueryHint(i, word, depth)) continue;
 
             // Antes do comando só existe a lista do WITH, que só pode ter SELECT.
-            var insideSelect = kind == SqlStatementKind.Select || i < commandIndex;
+            var insideSelect = i < commandIndex || kind == SqlStatementKind.Select || (command == "SELECT" && kind == SqlStatementKind.Temporary);
 
             if (word == "SELECT")
             {
@@ -183,11 +193,14 @@ internal sealed class SqlClassifier
 
             if (command == "SELECT" && word == "INTO" && depth == 0 && kind == SqlStatementKind.Select)
             {
-                kind = SqlStatementKind.Structure;
+                kind = IsTemporaryName(i + 1) ? SqlStatementKind.Temporary : SqlStatementKind.Structure;
                 shown = "SELECT INTO";
                 shownAt = i;
                 continue;
             }
+
+            // DROP TABLE IF EXISTS.
+            if (command == "DROP" && word == "IF" && WordAt(i + 1) == "EXISTS") continue;
 
             if (CommandStarts.Contains(word))
             {
@@ -203,9 +216,33 @@ internal sealed class SqlClassifier
 
         if (depth > 0) MarkUnknown(commandIndex);
 
+        string? name = null;
+        var target = -1;
+        switch (kind)
+        {
+            case SqlStatementKind.DataChange:
+                target = FindTarget(commandIndex);
+                name = target < 0 ? null : FindTable(target, i);
+                if (first == commandIndex && !hasNestedChange && OnlyChangesTemporary(target, i)) kind = SqlStatementKind.Temporary;
+                break;
+            case SqlStatementKind.Structure when command != "SELECT":
+                if (!hasNestedChange && IsTemporaryStructure(command, commandIndex, i)) kind = SqlStatementKind.Temporary;
+                if (command is "ALTER" or "CREATE" or "DROP" or "TRUNCATE" && WordAt(commandIndex + 1).Length > 0)
+                {
+                    shown = $"{command} {WordAt(commandIndex + 1)}";
+                }
+
+                break;
+            case SqlStatementKind.Transaction:
+                shown = command is "BEGIN" or "SAVE" ? command + " TRAN" : command;
+                var nameIndex = commandIndex + (WordAt(commandIndex + 1) is "TRAN" or "TRANSACTION" or "WORK" ? 2 : 1);
+                if (nameIndex < i && IsName(nameIndex) && WordAt(nameIndex) is not ("WITH" or "END" or "ELSE")) name = NameAt(nameIndex);
+                break;
+        }
+
         var missingWhere = kind == SqlStatementKind.DataChange
             && (hasNestedChange || (command is "UPDATE" or "DELETE" && !hasWhere));
-        statements.Add(new SqlStatement(kind, shown, tokens[shownAt].Start, missingWhere));
+        statements.Add(new SqlStatement(kind, shown, tokens[shownAt].Start, missingWhere, name));
 
         if (remote >= 0)
         {
@@ -238,8 +275,10 @@ internal sealed class SqlClassifier
         return first;
     }
 
-    private static SqlStatementKind KindOf(string command) => command switch
+    private SqlStatementKind KindOf(int index, string command) => command switch
     {
+        "COMMIT" or "ROLLBACK" => SqlStatementKind.Transaction,
+        "BEGIN" or "SAVE" when WordAt(index + 1) is "TRAN" or "TRANSACTION" => SqlStatementKind.Transaction,
         "SELECT" => SqlStatementKind.Select,
         "EXEC" or "EXECUTE" => SqlStatementKind.Execute,
         _ when ChangeCommands.Contains(command) => SqlStatementKind.DataChange,
@@ -263,6 +302,145 @@ internal sealed class SqlClassifier
         if (previous == "ALL") previous = WordAt(index - 2);
         return previous is "UNION" or "EXCEPT" or "INTERSECT";
     }
+
+    /// <summary>Posição do nome da tabela de um INSERT, UPDATE, DELETE ou MERGE, ou -1.</summary>
+    private int FindTarget(int commandIndex)
+    {
+        var i = commandIndex + 1;
+        if (WordAt(i) == "TOP")
+        {
+            i++;
+            if (IsSymbol(i, '('))
+            {
+                for (var depth = 0; i < tokens.Count; i++)
+                {
+                    if (IsSymbol(i, '(')) depth++;
+                    else if (IsSymbol(i, ')') && --depth == 0) break;
+                }
+            }
+
+            i++;
+            if (WordAt(i) == "PERCENT") i++;
+        }
+
+        if (WordAt(i) is "INTO" or "FROM") i++;
+        return IsName(i) ? i : -1;
+    }
+
+    /// <summary>
+    /// Nome para mostrar ao usuário. Em "UPDATE p ... FROM Pedidos p", devolve Pedidos.
+    /// </summary>
+    private string FindTable(int target, int end)
+    {
+        var name = NameAt(LastPart(target));
+        for (var i = target + 1; i < end; i++)
+        {
+            if (!IsName(i) || !(WordAt(i - 1) is "FROM" or "JOIN" or "APPLY" || IsSymbol(i - 1, ','))) continue;
+
+            var table = LastPart(i);
+            var alias = WordAt(table + 1) == "AS" ? table + 2 : table + 1;
+            if (alias < end && IsName(alias) && SameName(NameAt(alias), name)) return NameAt(table);
+        }
+
+        return name;
+    }
+
+    /// <summary>
+    /// Diz se um INSERT, UPDATE, DELETE ou MERGE atinge só uma tabela temporária. Na dúvida, não.
+    /// </summary>
+    private bool OnlyChangesTemporary(int target, int end)
+    {
+        if (target < 0 || !(IsTemporaryName(target) || IsTableVariable(target))) return false;
+
+        for (var i = target + 1; i < end; i++)
+        {
+            // OUTPUT ... INTO pode gravar em outra tabela.
+            if (WordAt(i) == "INTO") return false;
+
+            // Em "UPDATE #x ... FROM Pedidos #x", o nome é um apelido da tabela de verdade.
+            if (!IsName(i) || !SameName(NameAt(i), NameAt(target)) || IsSymbol(i + 1, '.')) continue;
+            if (!(WordAt(i - 1) is "FROM" or "JOIN" || IsSymbol(i - 1, ','))) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Aceita só as formas conhecidas de criar, mudar e apagar tabela temporária.</summary>
+    private bool IsTemporaryStructure(string command, int commandIndex, int end)
+    {
+        var i = commandIndex + 1;
+        if (command == "CREATE")
+        {
+            while (WordAt(i) is "UNIQUE" or "CLUSTERED" or "NONCLUSTERED") i++;
+        }
+
+        var item = WordAt(i++);
+        if (command == "DROP" && WordAt(i) == "IF") i += 2;
+        if (item == "INDEX") return command is "CREATE" or "DROP" && IsName(i) && WordAt(i + 1) == "ON" && IsTemporaryName(i + 2);
+        if (item != "TABLE" || !IsTemporaryName(i)) return false;
+
+        switch (command)
+        {
+            case "CREATE":
+            case "TRUNCATE":
+                return true;
+            case "ALTER":
+                return WordAt(i + 1) == "ADD";
+            case "DROP":
+                i++;
+                while (IsSymbol(i, ','))
+                {
+                    if (!IsTemporaryName(i + 1)) return false;
+                    i += 2;
+                }
+
+                return i >= end || IsSymbol(i, ';') || WordAt(i) == "END";
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Um nome como #x, sem banco nem esquema. As globais, ##x, ficam de fora: podem ser de outro programa.
+    /// </summary>
+    private bool IsTemporaryName(int index)
+    {
+        if (!IsName(index) || IsSymbol(index + 1, '.')) return false;
+        var name = NameAt(index);
+        return name.Length > 1 && name[0] == '#' && name[1] != '#';
+    }
+
+    private bool IsTableVariable(int index) =>
+        tokens[index].Kind == SqlTokenKind.Word && sql[tokens[index].Start] == '@' && !IsSymbol(index + 1, '.');
+
+    private bool IsName(int index) =>
+        index >= 0 && index < tokens.Count && !tokens[index].IsDoubtful && tokens[index].Kind is SqlTokenKind.Word or SqlTokenKind.QuotedName;
+
+    /// <summary>Última parte de um nome como banco.esquema.tabela.</summary>
+    private int LastPart(int index)
+    {
+        while (IsSymbol(index + 1, '.'))
+        {
+            var next = index + 2;
+            while (IsSymbol(next, '.')) next++;
+            if (!IsName(next)) break;
+            index = next;
+        }
+
+        return index;
+    }
+
+    /// <summary>O nome sem colchetes nem aspas.</summary>
+    private string NameAt(int index)
+    {
+        var token = tokens[index];
+        var text = sql.Substring(token.Start, token.Length);
+        if (token.Kind != SqlTokenKind.QuotedName) return text;
+        var inner = text.Substring(1, text.Length - 2);
+        return text[0] == '[' ? inner.Replace("]]", "]") : inner.Replace("\"\"", "\"");
+    }
+
+    private static bool SameName(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
     private bool IsSymbol(int index, char symbol) =>
         index < tokens.Count && tokens[index].Kind == SqlTokenKind.Symbol && sql[tokens[index].Start] == symbol;

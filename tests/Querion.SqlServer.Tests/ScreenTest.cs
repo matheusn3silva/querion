@@ -62,7 +62,7 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store)
         thread.SetApartmentState(ApartmentState.STA);
         thread.IsBackground = true;
         thread.Start();
-        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(90)), "A janela não fechou.");
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(60)), "A janela não fechou.");
         if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
         Assert.IsTrue(finished, "A janela fechou antes de o teste terminar.");
@@ -87,12 +87,15 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store)
 
     public NoticePanel Notice => All<NoticePanel>(Tab).Single();
 
+    public ConfirmationBand Band => All<ConfirmationBand>(Tab).Single();
+
+    /// <summary>Janela de aviso aberta, ou nulo.</summary>
+    public static WarningDialog? Dialog => Application.OpenForms.OfType<WarningDialog>().SingleOrDefault();
+
     public Button Button(string text) => All<Button>(Tab).Single(b => (b.AccessibleName ?? b.Text) == text);
 
     public T Find<T>(string name)
         where T : Control => All<T>(Tab).Single(c => (c.AccessibleName ?? c.Text) == name);
-
-    public Label Text(string start) => All<Label>(Tab).First(l => l.Text.StartsWith(start, StringComparison.CurrentCulture));
 
     public Control? Focused
     {
@@ -118,6 +121,11 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store)
     }
 
     public void PressInEditor(Keys key) => SendMessage(Editor.Handle, 0x0100, new IntPtr((int)key), IntPtr.Zero);
+
+    /// <summary>Faz algo que abre um aviso. Sem isto, o teste ficaria parado até o aviso fechar.</summary>
+    public void Post(Action action) => form.BeginInvoke(action);
+
+    public void CloseWindow() => form.Close();
 
     public void SetClientSize(int width, int height) => form.ClientSize = new Size(Dpi.Px(width), Dpi.Px(height));
 
@@ -148,6 +156,24 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store)
         Assert.IsTrue(HasQuery, "Não conectou.");
     }
 
+    /// <summary>Executa algo que abre um aviso e clica no botão escolhido.</summary>
+    public async Task ExecuteAndAnswerAsync(string sql, string answer, string? capture = null)
+    {
+        Editor.Text = sql;
+        Button("Executar").PerformClick();
+        await AnswerAsync(answer, capture);
+        await WaitAsync(() => Button("Executar").Enabled);
+    }
+
+    public async Task AnswerAsync(string answer, string? capture = null)
+    {
+        await WaitAsync(() => Dialog is { Visible: true });
+        var dialog = Dialog!;
+        if (capture is not null) await CaptureAsync(capture, dialog);
+        All<Button>(dialog).Single(b => b.Text == answer).PerformClick();
+        await WaitAsync(() => Dialog is null);
+    }
+
     public async Task ExecuteAsync(string sql)
     {
         Editor.Text = sql;
@@ -166,15 +192,16 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store)
     }
 
     /// <summary>Guarda uma imagem da janela na pasta de QUERION_CAPTURAS, se ela estiver definida.</summary>
-    public async Task CaptureAsync(string name)
+    public async Task CaptureAsync(string name, Form? window = null)
     {
+        window ??= form;
         var folder = Environment.GetEnvironmentVariable("QUERION_CAPTURAS");
         if (string.IsNullOrEmpty(folder)) return;
 
         await Task.Delay(200);
         Directory.CreateDirectory(folder);
-        using var image = new Bitmap(form.Width, form.Height);
-        form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size));
+        using var image = new Bitmap(window.Width, window.Height);
+        window.DrawToBitmap(image, new Rectangle(Point.Empty, window.Size));
         image.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
     }
 

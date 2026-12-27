@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Querion.Core;
 using Querion.Core.Profiles;
@@ -32,7 +33,7 @@ internal sealed class WorkTab : Panel, ITabInfo
 
     public Color TabColor => Theme.Of(opened?.Color ?? ConnectionColor.Gray);
 
-    public bool IsPending => false;
+    public bool IsPending => Query?.IsPending == true;
 
     public ConnectionView? Connection { get; private set; }
 
@@ -53,6 +54,7 @@ internal sealed class WorkTab : Panel, ITabInfo
         opened = connection;
         baseTitle = $"{connection.Name} · {connection.Session.Settings.User ?? "Windows"}";
         Query = new QueryView(connection);
+        Query.PendingChanged += () => Changed?.Invoke(this);
 
         SuspendLayout();
         Controls.Add(Query);
@@ -68,7 +70,10 @@ internal sealed class WorkTab : Panel, ITabInfo
 
     /// <summary>A mesma conexão para outra aba, que só conecta quando executar algo.</summary>
     public OpenedConnection? CloneConnection() =>
-        opened is null || Query is null ? null : new OpenedConnection(Query.CloneSession(), opened.Name, opened.Color, null);
+        opened is null || Query is null ? null : new OpenedConnection(Query.Session.Clone(), opened.Name, opened.Color, null);
+
+    /// <returns>Falso se a aba deve continuar aberta.</returns>
+    public Task<bool> PrepareToCloseAsync() => Query?.PrepareToCloseAsync(Title) ?? Task.FromResult(true);
 
     public void FocusContent()
     {

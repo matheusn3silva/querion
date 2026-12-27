@@ -88,21 +88,21 @@ public sealed class ScreenTests
             await screen.CaptureAsync("4-limite-e-dois-resultados");
 
             Assert.AreEqual(1000, screen.Grid.RowCount);
-            Assert.IsTrue(screen.Text($"Mostrando as primeiras {1000.ToString("N0", CultureInfo.CurrentCulture)} linhas").Visible);
+            Assert.IsTrue(screen.Find<RichText>($"Mostrando as primeiras {1000.ToString("N0", CultureInfo.CurrentCulture)} linhas. Há mais no servidor.").Visible);
             Assert.AreEqual("Resultado 1 de 2", screen.Find<ComboBox>("Resultado mostrado").Text);
         });
     }
 
     [TestMethod]
-    public void Bloqueia_alteracao_e_leva_ate_a_linha()
+    public void Bloqueia_estrutura_e_leva_ate_a_linha()
     {
         ScreenTest.Run(database, async screen =>
         {
             await screen.ConnectAsync("servidor-exemplo");
-            await screen.ExecuteAsync("SELECT 1\r\nDELETE FROM Pedidos");
+            await screen.ExecuteAsync("SELECT 1\r\nDROP TABLE Pedidos");
             await screen.CaptureAsync("5-comando-bloqueado");
 
-            StringAssert.StartsWith(screen.Messages.Title, "DELETE não é permitido");
+            Assert.AreEqual("DROP TABLE está bloqueado no Querion", screen.Messages.Title);
             Assert.AreEqual(2, screen.Editor.ErrorLine);
             Assert.AreEqual("Não executado", screen.Footer.Status);
             Assert.IsEmpty(database.Sent);
@@ -110,7 +110,7 @@ public sealed class ScreenTests
             screen.Button("Ir para a linha 2").PerformClick();
             Assert.AreSame(screen.Editor, screen.Focused);
             screen.Type("X");
-            Assert.AreEqual("SELECT 1\r\nXDELETE FROM Pedidos", screen.Editor.Text);
+            Assert.AreEqual("SELECT 1\r\nXDROP TABLE Pedidos", screen.Editor.Text);
             Assert.IsNull(screen.Editor.ErrorLine);
         });
     }
@@ -136,7 +136,7 @@ public sealed class ScreenTests
     [TestMethod]
     public void A_tela_responde_e_mostra_as_primeiras_linhas_durante_a_consulta()
     {
-        database.Execute = (_, token) => Task.FromResult<DbDataReader>(new SlowReader(CreateOrders(3), token));
+        database.Execute = (_, token) => Task.FromResult<DbDataReader>(new FakeReader(CreateOrders(3), endless: token));
         ScreenTest.Run(database, async screen =>
         {
             await screen.ConnectAsync("servidor-exemplo");
@@ -279,6 +279,134 @@ public sealed class ScreenTests
         });
     }
 
+    [TestMethod]
+    public void Alteracao_mostra_a_faixa_confere_e_grava()
+    {
+        const string update = "UPDATE Pedidos\r\nSET Status = 'FATURADO'\r\nWHERE Status = 'ABERTO'";
+        foreach (var zoom in Zooms)
+        {
+            database.Execute = (sql, _) => Task.FromResult(sql.StartsWith("UPDATE", StringComparison.Ordinal) ? FakeReader.Change(12) : CreateOrders(12));
+            ScreenTest.Run(database, async screen =>
+            {
+                await screen.ConnectAsync("servidor-exemplo");
+                await screen.ExecuteAsync(update);
+                await screen.CaptureAsync(Name("14-confirmar-ou-desfazer", zoom));
+
+                Assert.IsTrue(screen.Band.Visible);
+                Assert.AreEqual("12 linhas serão alteradas em Vendas (servidor-exemplo)", screen.Band.Title);
+                StringAssert.StartsWith(screen.Band.Countdown, "Nada foi gravado ainda. Desfaz sozinho em ");
+                Assert.AreEqual("12 linhas alteradas em Pedidos", screen.Messages.Title);
+                Assert.AreSame<object>(screen.Button("Desfazer"), screen.Focused);
+                Assert.IsTrue(screen.Tab.IsPending);
+                Assert.IsFalse(screen.Find<ComboBox>("Banco").Enabled);
+                Assert.AreEqual("▶  Executar SELECT", screen.Button("Executar").Text);
+                StringAssert.StartsWith(screen.Footer.Status, "Transação aberta");
+
+                await screen.ExecuteAsync(update);
+                StringAssert.Contains(screen.Messages.Advice, "selecione só o SELECT");
+                Assert.IsTrue(screen.Band.Visible);
+
+                await screen.ExecuteAsync("SELECT * FROM Pedidos");
+                await screen.CaptureAsync(Name("15-conferir-com-select", zoom));
+                Assert.AreEqual(12, screen.Grid.RowCount);
+                Assert.IsTrue(screen.Find<RichText>("Este resultado já inclui a alteração, que ainda não foi gravada.").Visible);
+                Assert.IsFalse(database.Sent.Contains("[GRAVA]"));
+
+                screen.Button("Confirmar 12 linhas").PerformClick();
+                await ScreenTest.WaitAsync(() => !screen.Tab.IsPending && screen.Button("Executar").Enabled);
+                Assert.AreEqual("12 linhas gravadas em Pedidos", screen.Messages.Title);
+                Assert.IsFalse(screen.Band.Visible);
+                Assert.AreEqual("[GRAVA]", database.Sent[database.Sent.Count - 1]);
+                database.Sent.Clear();
+            }, zoom);
+        }
+    }
+
+    [TestMethod]
+    public void Sem_WHERE_avisa_antes_e_o_botao_azul_volta_ao_editor()
+    {
+        database.Execute = (_, _) => Task.FromResult(FakeReader.Change(500));
+        ScreenTest.Run(database, async screen =>
+        {
+            await screen.ConnectAsync("servidor-exemplo");
+            screen.Editor.Text = "UPDATE Produtos\r\nSET Preco = Preco * 1.10";
+            screen.Press(Keys.F5);
+            await ScreenTest.WaitAsync(() => ScreenTest.Dialog is { Visible: true });
+            var dialog = ScreenTest.Dialog!;
+            Assert.AreEqual("Este UPDATE não tem WHERE", dialog.Title);
+            StringAssert.Contains(dialog.Body, "**todas as linhas** da tabela **Produtos**, no banco Vendas (servidor-exemplo)");
+            Assert.AreSame(dialog.AcceptButton, dialog.CancelButton);
+            Assert.AreSame<object>(dialog.AcceptButton, dialog.ActiveControl);
+            await screen.AnswerAsync("Voltar ao editor", "16-update-sem-where");
+            await ScreenTest.WaitAsync(() => screen.Button("Executar").Enabled);
+            Assert.IsEmpty(database.Sent);
+            Assert.IsFalse(screen.Tab.IsPending);
+
+            await screen.ExecuteAndAnswerAsync("UPDATE Produtos\r\nSET Preco = Preco * 1.10", "Executar em todas as linhas");
+            Assert.IsTrue(screen.Tab.IsPending);
+            screen.Button("Desfazer").PerformClick();
+            await ScreenTest.WaitAsync(() => !screen.Tab.IsPending && screen.Button("Executar").Enabled);
+            Assert.AreEqual("Alteração desfeita", screen.Messages.Title);
+            Assert.AreEqual("Desfeito", screen.Footer.Status);
+            Assert.IsFalse(database.Sent.Contains("[GRAVA]"));
+
+            await screen.ExecuteAndAnswerAsync("EXEC dbo.Fechamento\r\nDELETE FROM Itens", "Voltar ao editor", "17-exec-e-delete-sem-where");
+            await screen.ExecuteAndAnswerAsync("EXEC dbo.Fechamento", "Voltar ao editor", "18-exec");
+        });
+    }
+
+    [TestMethod]
+    public void O_prazo_desfaz_e_avisa_mesmo_em_outra_aba()
+    {
+        database.Execute = (_, _) => Task.FromResult(FakeReader.Change(1));
+        ScreenTest.Run(database, async screen =>
+        {
+            await screen.ConnectAsync("servidor-exemplo");
+            screen.Tab.Query!.Session.ConfirmationLimit = TimeSpan.FromSeconds(1);
+            await screen.ExecuteAsync("DELETE FROM Pedidos WHERE Id = 1");
+            Assert.AreEqual("1 linha será alterada em Vendas (servidor-exemplo)", screen.Band.Title);
+            var pending = screen.Tab;
+            screen.Press(Keys.Control | Keys.T);
+            Assert.AreNotSame(pending, screen.Tab);
+            Assert.IsTrue(pending.IsPending);
+            await ScreenTest.WaitAsync(() => !pending.IsPending, seconds: 5);
+            screen.Press(Keys.Control | Keys.Tab);
+            Assert.AreEqual("O prazo acabou e a alteração foi desfeita", screen.Messages.Title);
+            Assert.IsFalse(database.Sent.Contains("[GRAVA]"));
+        });
+    }
+
+    [TestMethod]
+    public void Fechar_com_pendencia_pergunta_antes()
+    {
+        database.Execute = (_, _) => Task.FromResult(FakeReader.Change(12));
+        ScreenTest.Run(database, async screen =>
+        {
+            await screen.ConnectAsync("servidor-exemplo");
+            await screen.ExecuteAsync("DELETE FROM Pedidos WHERE Id > 10");
+
+            screen.Post(() => screen.Press(Keys.Control | Keys.W));
+            await screen.AnswerAsync("Voltar", "19-fechar-com-pendencia");
+            Assert.IsTrue(screen.Tab.IsPending);
+
+            screen.Post(screen.CloseWindow);
+            await screen.AnswerAsync("Voltar");
+            Assert.IsTrue(screen.Tab.IsPending);
+
+            screen.Post(() => screen.Press(Keys.Control | Keys.W));
+            await screen.AnswerAsync("Desfazer e fechar");
+            await ScreenTest.WaitAsync(() => !screen.HasQuery);
+            Assert.AreEqual("[DESFAZ]", database.Sent[database.Sent.Count - 1]);
+
+            await screen.ConnectAsync("servidor-exemplo");
+            await screen.ExecuteAsync("DELETE FROM Pedidos WHERE Id > 10");
+            screen.Post(() => screen.Press(Keys.Control | Keys.W));
+            await screen.AnswerAsync("Confirmar e fechar");
+            await ScreenTest.WaitAsync(() => !screen.HasQuery);
+            Assert.AreEqual("[GRAVA]", database.Sent[database.Sent.Count - 1]);
+        });
+    }
+
     private static string Name(string name, float zoom) => zoom == 1 ? name : $"{name}-{zoom * 100:0}";
 
     private static DbDataReader CreateOrders(int rows)
@@ -297,82 +425,5 @@ public sealed class ScreenTests
         }
 
         return table.CreateDataReader();
-    }
-
-    /// <summary>Entrega as linhas e depois fica esperando, como uma consulta que não termina.</summary>
-    private sealed class SlowReader(DbDataReader inner, CancellationToken execution) : DbDataReader
-    {
-        public override int FieldCount => inner.FieldCount;
-
-        public override int Depth => 0;
-
-        public override bool HasRows => true;
-
-        public override bool IsClosed => inner.IsClosed;
-
-        public override int RecordsAffected => -1;
-
-        public override object this[int ordinal] => inner[ordinal];
-
-        public override object this[string name] => inner[name];
-
-        public override async Task<bool> ReadAsync(CancellationToken cancellationToken)
-        {
-            if (inner.Read()) return true;
-            await Task.Delay(Timeout.Infinite, execution);
-            return false;
-        }
-
-        public override object GetValue(int ordinal) => inner.GetValue(ordinal);
-
-        public override string GetName(int ordinal) => inner.GetName(ordinal);
-
-        public override string GetDataTypeName(int ordinal) => inner.GetDataTypeName(ordinal);
-
-        public override bool Read() => throw new NotSupportedException();
-
-        public override bool NextResult() => false;
-
-        public override void Close() => inner.Close();
-
-        public override DataTable GetSchemaTable() => throw new NotSupportedException();
-
-        public override System.Collections.IEnumerator GetEnumerator() => throw new NotSupportedException();
-
-        public override bool GetBoolean(int ordinal) => throw new NotSupportedException();
-
-        public override byte GetByte(int ordinal) => throw new NotSupportedException();
-
-        public override long GetBytes(int ordinal, long dataOffset, byte[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
-
-        public override char GetChar(int ordinal) => throw new NotSupportedException();
-
-        public override long GetChars(int ordinal, long dataOffset, char[]? buffer, int bufferOffset, int length) => throw new NotSupportedException();
-
-        public override DateTime GetDateTime(int ordinal) => throw new NotSupportedException();
-
-        public override decimal GetDecimal(int ordinal) => throw new NotSupportedException();
-
-        public override double GetDouble(int ordinal) => throw new NotSupportedException();
-
-        public override Type GetFieldType(int ordinal) => inner.GetFieldType(ordinal);
-
-        public override float GetFloat(int ordinal) => throw new NotSupportedException();
-
-        public override Guid GetGuid(int ordinal) => throw new NotSupportedException();
-
-        public override short GetInt16(int ordinal) => throw new NotSupportedException();
-
-        public override int GetInt32(int ordinal) => throw new NotSupportedException();
-
-        public override long GetInt64(int ordinal) => throw new NotSupportedException();
-
-        public override int GetOrdinal(string name) => inner.GetOrdinal(name);
-
-        public override string GetString(int ordinal) => throw new NotSupportedException();
-
-        public override int GetValues(object[] values) => throw new NotSupportedException();
-
-        public override bool IsDBNull(int ordinal) => inner.IsDBNull(ordinal);
     }
 }
