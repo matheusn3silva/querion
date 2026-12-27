@@ -289,6 +289,30 @@ public sealed class ConfirmationDbTests : OracleTest
         Assert.AreEqual("12000/12", Read());
     }
 
+    /// <summary>O cancelamento pode chegar antes mesmo de o primeiro pedido sair.</summary>
+    [TestMethod]
+    public async Task Cancelar_a_conferencia_logo_no_inicio_preserva_a_alteracao()
+    {
+        for (var i = 0; i < 12; i++)
+        {
+            using var session = await TestServer.ConnectAsync();
+            await TestServer.RunAsync(session, Update);
+            for (var j = 0; j < 5; j++)
+            {
+                var check = TestServer.Start(session, $"SELECT * FROM {Table}");
+                if (i > 0) System.Threading.Thread.SpinWait(i * 2000);
+                await session.StopAsync();
+                await check.Completion;
+                Assert.IsNotNull(session.Pending, $"A alteração se perdeu na volta {i}: {check.Note?.Title} {check.Note?.Original}");
+            }
+
+            Assert.AreEqual("12000", await TestServer.ReadAsync(session, $"SELECT SUM(valor) FROM {Table}"));
+            Assert.AreEqual(ChangeResult.Undone, (await session.UndoAsync()).Result);
+        }
+
+        AssertUnchanged("conferências canceladas");
+    }
+
     [TestMethod]
     public async Task Desfazer_durante_o_SELECT_de_conferencia_desfaz()
     {

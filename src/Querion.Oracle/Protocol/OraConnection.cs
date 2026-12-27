@@ -31,6 +31,7 @@ internal sealed class OraConnection : DriverConnection
 
     private readonly OraOptions options;
     private string schema = "";
+    private bool hasCheckPoint;
 
     private OraConnection(OraSession session, OraOptions options)
     {
@@ -89,6 +90,7 @@ internal sealed class OraConnection : DriverConnection
                 break;
             case OraGuard.Check when Session.HasTransaction:
                 Session.Execute("SAVEPOINT " + CheckPoint, token);
+                hasCheckPoint = true;
                 break;
             case OraGuard.Change when Session.HasTransaction:
                 break;
@@ -105,8 +107,17 @@ internal sealed class OraConnection : DriverConnection
     public void Restore()
     {
         if (!Session.IsOpen) return;
-        if (Guard == OraGuard.ReadOnly) Session.Rollback();
-        else if (Guard == OraGuard.Check) Session.Execute("ROLLBACK TO SAVEPOINT " + CheckPoint, CancellationToken.None);
+        if (Guard == OraGuard.ReadOnly)
+        {
+            Session.Rollback();
+        }
+        else if (Guard == OraGuard.Check && hasCheckPoint)
+        {
+            Session.Execute("ROLLBACK TO SAVEPOINT " + CheckPoint, CancellationToken.None);
+        }
+
+        // Um cancelamento pode chegar antes de o ponto ser salvo. Aí não há aonde voltar, e o comando nem rodou.
+        hasCheckPoint = false;
     }
 
     /// <summary>Executa um comando do programa que devolve um valor só.</summary>
