@@ -69,7 +69,7 @@ internal sealed class OraOptions(
     /// </summary>
     public string Describe()
     {
-        if (Service.Length == 0) throw new OraConnectionException(OraProblem.InvalidService, "O nome do serviço não foi informado.");
+        if (Service.Length == 0) throw new OraConnectionException(OraProblem.MissingService, "O nome do serviço não foi informado.");
         if (new[] { Host, Service }.Any(text => text.Any(c => c is '(' or ')' or '=' or '\'' or '"' or '\\' || char.IsControl(c))))
         {
             throw new OraConnectionException(OraProblem.InvalidService, "O servidor ou o serviço tem um caractere que não é aceito.");

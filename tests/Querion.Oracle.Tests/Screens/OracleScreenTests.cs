@@ -40,6 +40,7 @@ public sealed class OracleScreenTests
                 screen.Button("Conectar").PerformClick();
                 await ScreenTest.WaitAsync(() => screen.Button("Conectar").Visible);
                 await screen.CaptureAsync(Name("ora-2-sem-servico", zoom));
+                Assert.IsFalse(screen.Find<TextBox>("Mensagem original").Visible, "O aviso é do programa, e não do Oracle.");
                 Assert.IsFalse(screen.HasQuery);
 
                 screen.Find<TextBox>("Serviço").Text = TestServer.Address.Substring(separator + 1);
@@ -72,6 +73,7 @@ public sealed class OracleScreenTests
                     FROM dual CONNECT BY LEVEL <= 12
                     """,
                     $"CREATE OR REPLACE PROCEDURE querion_fecha_mes IS BEGIN UPDATE {Table} SET pago = 'S'; END;");
+                TestServer.WaitUntilReadable(Table);
                 await screen.ConnectAsync(TestServer.Address, TestServer.User, TestServer.Password);
                 await screen.ExecuteAsync($"-- Pedidos de um cliente\r\nSELECT id, cliente, valor, pago, criado, NULL AS nota\r\nFROM {Table}\r\nWHERE cliente LIKE q'[Cliente%]'\r\nORDER BY id;");
                 await screen.CaptureAsync(Name("ora-4-resultado", zoom));

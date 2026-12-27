@@ -61,6 +61,9 @@ internal enum OraProblem
     /// <summary>O ouvinte recusou, por exemplo por não conhecer o serviço.</summary>
     Refused,
 
+    /// <summary>O nome do serviço não foi informado.</summary>
+    MissingService,
+
     /// <summary>O nome do serviço tem caracteres que mudariam o pedido de conexão.</summary>
     InvalidService,
 

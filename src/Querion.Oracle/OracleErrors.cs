@@ -26,13 +26,16 @@ internal static class OracleErrors
         _ => new("Não foi possível concluir a operação", "Tente de novo.", error.Message),
     };
 
+    /// <summary>
+    /// Quem percebeu o problema foi o programa. A mensagem original só aparece quando traz algo que veio do servidor.
+    /// </summary>
     private static DatabaseError Describe(OraConnectionException error) => error.Problem switch
     {
         OraProblem.Unencrypted => new(
             "Esta conexão não usa criptografia",
             "Quem estiver na mesma rede pode ler os comandos e os resultados. A senha não é enviada aberta. Continue só se você "
                 + "confia nesta rede.",
-            error.Message,
+            "",
             kind: DatabaseErrorKind.Unencrypted),
         OraProblem.RequiresNativeEncryption => new(
             "Este servidor exige uma criptografia que o Querion ainda não tem",
@@ -43,10 +46,12 @@ internal static class OracleErrors
         OraProblem.WrongProof => new(
             "Este servidor não provou que é o verdadeiro",
             "Ele não demonstrou conhecer a senha deste usuário. Confira o endereço antes de tentar de novo.",
-            error.Message),
-        OraProblem.OldServer => new("Esta versão do Oracle é antiga demais", "O Querion funciona do Oracle 11.2 em diante.", error.Message),
+            ""),
+        OraProblem.OldServer => new("Esta versão do Oracle é antiga demais", "O Querion funciona do Oracle 11.2 em diante.", ""),
+        OraProblem.MissingService => new(
+            "Falta o nome do serviço", "Ele costuma ser algo como ORCL ou XEPDB1. O responsável pelo banco sabe qual é.", ""),
         OraProblem.InvalidService => new(
-            "Falta o nome do serviço, ou ele tem um caractere inválido", "Ele costuma ser algo como ORCL ou XEPDB1. O responsável pelo banco sabe qual é.", error.Message),
+            "O servidor ou o serviço tem um caractere que não é aceito", "Confira se não veio um espaço, parêntese ou aspas ao colar.", ""),
         OraProblem.Refused => DescribeRefusal(error),
         _ => new("A resposta não parece ser de um Oracle", "Confira o servidor e a porta. A porta mais comum é a 1521.", error.Message),
     };
@@ -120,6 +125,7 @@ internal static class OracleErrors
             1400 or 1407 => new(name is null ? "Uma coluna obrigatória ficou sem valor" : $"A coluna{column} é obrigatória", "Informe um valor para ela."),
             60 => new("O servidor interrompeu o comando por causa de um bloqueio com outra sessão", "Execute de novo."),
             54 or 30006 => new("Os dados estão em uso por outra sessão", RetryLater),
+            1466 => new("Uma tabela da consulta acabou de ser criada ou alterada", "Espere alguns segundos e execute de novo."),
             1555 => new("A consulta demorou, e o servidor já não tem os dados do momento em que ela começou", "Execute de novo, com menos linhas se der."),
             1536 or 1652 or 1653 or 1654 or 30036 => new("O banco está sem espaço", "Fale com o responsável pelo banco."),
             1013 => new("O servidor cancelou o comando", "Ele pode ter um limite de tempo por comando."),

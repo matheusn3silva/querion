@@ -40,12 +40,14 @@ public sealed class ProtocolTests
     }
 
     [TestMethod]
-    [DataRow("x)(SERVICE_NAME=outro")]
-    [DataRow("")]
-    public void Recusa_servico_que_mudaria_o_pedido(string service)
+    [DataRow("x)(SERVICE_NAME=outro", "O servidor ou o serviço tem um caractere que não é aceito")]
+    [DataRow("", "Falta o nome do serviço")]
+    public void Recusa_servico_que_mudaria_o_pedido(string service, string title)
     {
         var options = new OraOptions("servidor-exemplo", 1521, service, "u", null, false, false);
-        Assert.AreEqual(OraProblem.InvalidService, Assert.ThrowsExactly<OraConnectionException>(options.Describe).Problem);
+        var described = new OracleProvider().Describe(Assert.ThrowsExactly<OraConnectionException>(options.Describe), null);
+        Assert.AreEqual(title, described.Title);
+        Assert.AreEqual("", described.Original, "Não é uma mensagem do Oracle.");
     }
 
     [TestMethod]

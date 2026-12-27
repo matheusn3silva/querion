@@ -60,6 +60,7 @@ internal sealed class MessageView : Panel
     public void Render(
         string titleText, string adviceText, string text, bool isProblem = false, int? errorLine = null, string captionText = "", bool offersChange = false)
     {
+        if (text.Length == 0) captionText = "";
         hasOffer = offersChange;
         runAsChange.Visible = offersChange;
         title.Text = titleText;

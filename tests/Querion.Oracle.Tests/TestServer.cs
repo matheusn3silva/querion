@@ -111,6 +111,30 @@ internal static class TestServer
         }
     }
 
+    /// <summary>
+    /// Por um ou dois segundos depois de criar uma tabela, o Oracle recusa lê-la em uma transação somente para leitura.
+    /// </summary>
+    public static void WaitUntilReadable(string table)
+    {
+        for (var i = 0; ; i++)
+        {
+            Outside.Execute("SET TRANSACTION READ ONLY");
+            try
+            {
+                Outside.ReadOne("SELECT COUNT(*) FROM " + table);
+                return;
+            }
+            catch (OraException error) when (error.Number == 1466 && i < 100)
+            {
+                Thread.Sleep(100);
+            }
+            finally
+            {
+                Outside.Rollback();
+            }
+        }
+    }
+
     /// <summary>Lê de outra conexão, só o que está gravado.</summary>
     public static string? Read(string sql) => Outside.ReadOne(sql);
 
