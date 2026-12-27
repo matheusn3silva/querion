@@ -8,10 +8,22 @@ $imagem = 'docker.io/gvenzl/oracle-free:23-slim-faststart'
 $registro = Join-Path $env:RUNNER_TEMP 'oracle.txt'
 $env:WSL_UTF8 = '1'
 
-wsl --install --distribution $linux --no-launch --web-download
-if ($LASTEXITCODE) { throw 'O Linux não foi instalado.' }
-wsl -d $linux -u root -- sh -c 'apt-get update -qq && apt-get install -y -qq podman > /dev/null && podman --version'
-if ($LASTEXITCODE) { throw 'O podman não foi instalado.' }
+# Os dois vêm da internet, e às vezes o serviço do outro lado está fora do ar. A espera cresce: ao todo, dois minutos e meio.
+function Install-WithRetry([string]$nome, [scriptblock]$comando) {
+    foreach ($tentativa in 1..6) {
+        & $comando
+        if ($LASTEXITCODE -eq 0) { return }
+        "::warning::O $nome não foi instalado na tentativa $tentativa."
+        if ($tentativa -lt 6) { Start-Sleep ($tentativa * 10) }
+    }
+
+    throw "O $nome não foi instalado."
+}
+
+Install-WithRetry 'Linux' { wsl --install --distribution $linux --no-launch --web-download }
+Install-WithRetry 'podman' {
+    wsl -d $linux -u root -- sh -c 'apt-get update -qq && apt-get install -y -qq podman > /dev/null && podman --version'
+}
 
 $senha = 'x' + [guid]::NewGuid().ToString('N').Substring(0, 24)
 "::add-mask::$senha"
