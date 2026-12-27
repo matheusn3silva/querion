@@ -27,11 +27,12 @@ internal sealed class OraOptions(
 
     public bool AllowsUnencrypted { get; } = allowsUnencrypted;
 
-    public static OraOptions Create(ConnectionSettings settings, string? database)
+    /// <summary>O serviço vem do campo próprio ou, se ele estiver vazio, do endereço, depois da barra.</summary>
+    public static OraOptions Create(ConnectionSettings settings)
     {
         ParseServer(settings.Server, out var host, out var port, out var service);
         return new OraOptions(
-            host, port, string.IsNullOrWhiteSpace(database) ? service : database!.Trim(), settings.User ?? "", settings.Password,
+            host, port, string.IsNullOrWhiteSpace(settings.Database) ? service : settings.Database!.Trim(), settings.User ?? "", settings.Password,
             settings.TrustsAnyCertificate, settings.AllowsUnencrypted);
     }
 

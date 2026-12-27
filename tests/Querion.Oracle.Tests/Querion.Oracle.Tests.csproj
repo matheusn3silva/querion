@@ -11,7 +11,19 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\Querion.Core\**\*.cs" LinkBase="Core" />
-    <Compile Include="..\..\src\Querion.Oracle\**\*.cs" Exclude="..\..\src\Querion.Oracle\obj\**" LinkBase="Oracle" />
+    <Compile Include="..\..\src\Querion.Oracle\**\*.cs" Exclude="..\..\src\Querion.Oracle\Program.cs;..\..\src\Querion.Oracle\obj\**" LinkBase="Oracle" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+    <Compile Include="..\..\src\Querion.UI\**\*.cs" LinkBase="UI" />
+    <Compile Include="..\Querion.SqlServer.Tests\ScreenTest.cs" LinkBase="Screens" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' != 'net472'">
+    <Compile Remove="Screens\**" />
   </ItemGroup>
 
   <ItemGroup>

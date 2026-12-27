@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Querion.Oracle.Protocol;
 
@@ -38,6 +39,14 @@ internal static class OraCapabilities
         354, 355, 359, 359, 363, 363, 380, 391, 393, 401, 404, 407, 413, 427, 429, 433, 449, 450, 454, 463, 466, 486, 490, 496, 498, 502,
         509, 510, 513, 514, 516, 543, 560, 560, 563, 565, 572, 576, 578, 585,
     ];
+
+    /// <summary>
+    /// Os que só existem do Oracle 12 em diante. Entre eles está o formato do fim de cada resposta: sem o 612, um servidor
+    /// novo responde como o 11, com campos a menos.
+    /// </summary>
+    private static readonly int[] TypesOf12 = [590, 605, 611, 616, 622, 632, 636, 638];
+
+    private static readonly int[] TypesOf12R2 = [639, 640];
 
     /// <summary>Tipos trocados por outro: o tipo, o equivalente e a representação.</summary>
     private static readonly int[] ConvertedTypes =
@@ -84,14 +93,28 @@ internal static class OraCapabilities
     public static bool HasLongPieces(byte[] server) => Has(server, PiecesIndex, 0x20);
 
     /// <summary>Cada tipo, o equivalente e a representação.</summary>
-    public static IEnumerable<(int Type, int Converted, int Representation)> Types()
+    /// <param name="version">Formato das mensagens combinado com o servidor.</param>
+    public static IEnumerable<TypePair> Types(byte version)
     {
-        for (var i = 0; i < SameTypes.Length; i += 2)
+        IEnumerable<int> ranges = SameTypes;
+        if (version >= Version12) ranges = ranges.Concat(TypesOf12);
+        if (version >= Version12R2) ranges = ranges.Concat(TypesOf12R2);
+        var limits = ranges.ToArray();
+        for (var i = 0; i < limits.Length; i += 2)
         {
-            for (var type = SameTypes[i]; type <= SameTypes[i + 1]; type++) yield return (type, type, type is 2 or 12 or 27 ? 10 : 1);
+            for (var type = limits[i]; type <= limits[i + 1]; type++) yield return new TypePair(type, type, type is 2 or 12 or 27 ? 10 : 1);
         }
 
-        for (var i = 0; i < ConvertedTypes.Length; i += 3) yield return (ConvertedTypes[i], ConvertedTypes[i + 1], ConvertedTypes[i + 2]);
+        for (var i = 0; i < ConvertedTypes.Length; i += 3) yield return new TypePair(ConvertedTypes[i], ConvertedTypes[i + 1], ConvertedTypes[i + 2]);
+    }
+
+    internal readonly struct TypePair(int type, int converted, int representation)
+    {
+        public int Type { get; } = type;
+
+        public int Converted { get; } = converted;
+
+        public int Representation { get; } = representation;
     }
 
     private static bool Has(byte[] server, int index, byte flag) => server.Length > index && (server[index] & flag) != 0;

@@ -1,5 +1,7 @@
 using System;
 using System.Data.Common;
+using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Querion.Oracle.Protocol;
 
@@ -15,9 +17,20 @@ internal sealed class OraException(int number, string message, int offset) : DbE
     /// <summary>Linha do comando em que está o erro, contando de 1.</summary>
     public int Line { get; private set; } = 1;
 
+    /// <summary>O servidor encerrou a sessão, por exemplo por tempo parado ou a pedido do administrador.</summary>
+    public bool EndsSession => Number is 28 or 1012 or 1041 or 1089 or 1090 or 1092 or 2396 or 2399 or 3113 or 3114 or 3135;
+
     /// <summary>Calcula a linha a partir do comando enviado.</summary>
     public void Locate(byte[] sql)
     {
+        // Em um bloco de PL/SQL, a linha vem na mensagem. A que tem um nome entre aspas é do código de uma procedure.
+        var match = Regex.Match(Message, @"^ORA-(?:06550|06512):[^""\d\n]*(\d+)", RegexOptions.Multiline);
+        if (match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var line))
+        {
+            Line = line;
+            return;
+        }
+
         for (var i = 0; i < Offset && i < sql.Length; i++)
         {
             if (sql[i] == '\n') Line++;

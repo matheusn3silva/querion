@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Querion.Core.Drivers;
 using Querion.Core.Execution;
 
 namespace Querion.Oracle.Protocol;
@@ -25,10 +26,13 @@ internal sealed class OraColumn(string name, int type, long size, bool isNationa
     /// <summary>NCHAR, NVARCHAR2 ou NCLOB: usam o outro conjunto de caracteres do banco.</summary>
     public bool IsNational { get; } = isNational;
 
-    /// <summary>Um CLOB ou BLOB vem como LONG: o conteúdo chega junto da linha, sem uma ida à rede por valor.</summary>
+    /// <summary>
+    /// Um CLOB ou BLOB vem como LONG: o conteúdo chega junto da linha, sem uma ida à rede por valor. O Oracle 11 não
+    /// converte um CLOB para o LONG comum, só para o LONG VARCHAR.
+    /// </summary>
     public int FetchType => Type switch
     {
-        OraType.Clob => OraType.Long,
+        OraType.Clob => OraType.LongVarchar,
         OraType.Blob => OraType.LongRaw,
         _ => Type,
     };
@@ -122,6 +126,7 @@ internal sealed class OraSession : IDisposable
             using var registration = token.Register(session.Abort);
             session.Connect(token);
             session.Negotiate();
+            session.RequireSafeNetwork();
             session.LogIn();
             token.ThrowIfCancellationRequested();
             return session;
@@ -135,14 +140,14 @@ internal sealed class OraSession : IDisposable
     }
 
     /// <summary>Executa um comando. Se for uma consulta, traz as primeiras linhas.</summary>
-    public OraResult Execute(string sql)
+    public OraResult Execute(string sql, CancellationToken token)
     {
         var text = OraStream.Encoding.GetBytes(sql);
         var word = FirstWord(sql);
         var isQuery = word is "SELECT" or "WITH";
         var isBlock = word is "BEGIN" or "DECLARE" or "CALL" or "<<";
         var result = new OraResult();
-        Enter();
+        Enter(token);
         try
         {
             const int parse = 0x01;
@@ -157,6 +162,8 @@ internal sealed class OraSession : IDisposable
                 failure.Locate(text);
                 throw failure;
             }
+
+            if (word is "INSERT" or "UPDATE" or "DELETE" or "MERGE") result.RowsAffected = lastCount;
 
             if (isQuery && result.Columns.Any(column => column.FetchType != column.Type))
             {
@@ -179,9 +186,9 @@ internal sealed class OraSession : IDisposable
     }
 
     /// <summary>Busca mais linhas de uma consulta aberta.</summary>
-    public void Fetch(OraResult result)
+    public void Fetch(OraResult result, CancellationToken token)
     {
-        Enter();
+        Enter(token);
         try
         {
             WriteFunction(5).WriteNumber(result.Cursor).WriteNumber(HasLargeColumn(result) ? LargeRows : MoreRows);
@@ -268,12 +275,19 @@ internal sealed class OraSession : IDisposable
     }
 
     private static bool HasLargeColumn(OraResult result) =>
-        result.Columns.Any(column => column.FetchType is OraType.Long or OraType.LongRaw);
+        result.Columns.Any(column => IsLong(column.FetchType));
 
-    private void Enter()
+    private static bool IsLong(int type) => type is OraType.Long or OraType.LongVarchar or OraType.LongRaw;
+
+    /// <remarks>
+    /// Um cancelamento que chega com a sessão parada não tem o que interromper. Por isso o pedido é conferido aqui, na mesma
+    /// trava: ou ele aparece agora, ou encontra a sessão ocupada.
+    /// </remarks>
+    private void Enter(CancellationToken token)
     {
         lock (gate)
         {
+            token.ThrowIfCancellationRequested();
             if (!isOpen) throw new EndOfStreamException("A conexão está fechada.");
             if (isBusy) throw new InvalidOperationException("A conexão já está executando um comando.");
             isBusy = true;
@@ -288,7 +302,7 @@ internal sealed class OraSession : IDisposable
 
     private void ExecuteFunction(byte function)
     {
-        Enter();
+        Enter(CancellationToken.None);
         try
         {
             WriteFunction(function);
@@ -357,14 +371,14 @@ internal sealed class OraSession : IDisposable
         var addresses = IPAddress.TryParse(host, out var fixedAddress) ? [fixedAddress] : Dns.GetHostAddresses(host);
         SocketException? error = null;
 
-        // O IPv4 vem antes: um servidor que não escuta no IPv6 faria o Windows insistir por dois segundos.
-        foreach (var address in addresses.OrderBy(a => a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1))
+        foreach (var address in Network.Sort(addresses))
         {
             token.ThrowIfCancellationRequested();
             socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             try
             {
                 socket.Connect(new IPEndPoint(address, port));
+                Network.KeepAlive(socket);
                 stream = new OraStream(new NetworkStream(socket, ownsSocket: true));
                 return;
             }
@@ -376,6 +390,16 @@ internal sealed class OraSession : IDisposable
         }
 
         throw error ?? new SocketException((int)SocketError.HostNotFound);
+    }
+
+    /// <summary>
+    /// O driver ainda não tem criptografia. Fora deste computador, só continua se o usuário aceitar. A senha nunca vai
+    /// aberta, e nesta hora ela ainda não foi usada.
+    /// </summary>
+    private void RequireSafeNetwork()
+    {
+        if (options.AllowsUnencrypted || Network.IsLocal(((IPEndPoint)socket.RemoteEndPoint!).Address)) return;
+        throw new OraConnectionException(OraProblem.Unencrypted, "A conexão com este servidor não é criptografada.");
     }
 
     private void SendConnect(string descriptor, byte flags)
@@ -471,9 +495,9 @@ internal sealed class OraSession : IDisposable
         stream.WriteByte(dataTypes);
         for (var i = 0; i < 2; i++) stream.WriteByte(OraCapabilities.Utf8).WriteByte(OraCapabilities.Utf8 >> 8);
         stream.WriteByte(3).WriteBytes(OraCapabilities.Compile(version)).WriteBytes(OraCapabilities.Runtime());
-        foreach (var (type, converted, representation) in OraCapabilities.Types())
+        foreach (var pair in OraCapabilities.Types(version))
         {
-            stream.WriteInt16(type).WriteInt16(converted).WriteInt16(representation).WriteInt16(0);
+            stream.WriteInt16(pair.Type).WriteInt16(pair.Converted).WriteInt16(pair.Representation).WriteInt16(0);
         }
 
         stream.WriteInt16(0);
@@ -500,11 +524,11 @@ internal sealed class OraSession : IDisposable
         var verifier = 0;
         WriteLogin(firstPhase, logOn,
         [
-            ("AUTH_TERMINAL", "unknown", 0),
-            ("AUTH_PROGRAM_NM", "Querion", 0),
-            ("AUTH_MACHINE", Environment.MachineName, 0),
-            ("AUTH_PID", "1234", 0),
-            ("AUTH_SID", Environment.UserName, 0),
+            new("AUTH_TERMINAL", "unknown"),
+            new("AUTH_PROGRAM_NM", "Querion"),
+            new("AUTH_MACHINE", Environment.MachineName),
+            new("AUTH_PID", "1234"),
+            new("AUTH_SID", Environment.UserName),
         ]);
         Exchange(ReadValues);
         if (failure is not null) throw failure;
@@ -520,13 +544,13 @@ internal sealed class OraSession : IDisposable
             Array.Clear(password, 0, password.Length);
         }
 
-        var pairs = new List<(string, string, int)> { ("AUTH_SESSKEY", login.SessionKeyPart, 1) };
-        if (login.SpeedyKey is { } speedyKey) pairs.Add(("AUTH_PBKDF2_SPEEDY_KEY", speedyKey, 0));
-        pairs.Add(("AUTH_PASSWORD", login.EncryptedPassword, 0));
-        pairs.Add(("SESSION_CLIENT_CHARSET", OraCapabilities.Utf8.ToString(CultureInfo.InvariantCulture), 0));
-        pairs.Add(("SESSION_CLIENT_DRIVER_NAME", "Querion", 0));
-        pairs.Add(("SESSION_CLIENT_VERSION", "16777216", 0));
-        pairs.Add(("AUTH_ALTER_SESSION", $"ALTER SESSION SET TIME_ZONE='{LocalZone()}'\0", 1));
+        var pairs = new List<LoginValue> { new("AUTH_SESSKEY", login.SessionKeyPart, 1) };
+        if (login.SpeedyKey is { } speedyKey) pairs.Add(new("AUTH_PBKDF2_SPEEDY_KEY", speedyKey));
+        pairs.Add(new("AUTH_PASSWORD", login.EncryptedPassword));
+        pairs.Add(new("SESSION_CLIENT_CHARSET", OraCapabilities.Utf8.ToString(CultureInfo.InvariantCulture)));
+        pairs.Add(new("SESSION_CLIENT_DRIVER_NAME", "Querion"));
+        pairs.Add(new("SESSION_CLIENT_VERSION", "16777216"));
+        pairs.Add(new("AUTH_ALTER_SESSION", $"ALTER SESSION SET TIME_ZONE='{LocalZone()}'\0", 1));
         WriteLogin(secondPhase, logOn | withPassword, pairs);
         Exchange(ReadValues);
         if (failure is not null) throw failure;
@@ -555,13 +579,13 @@ internal sealed class OraSession : IDisposable
         return (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
     }
 
-    private void WriteLogin(byte phase, int mode, IReadOnlyCollection<(string Name, string Value, int Flags)> pairs)
+    private void WriteLogin(byte phase, int mode, IReadOnlyCollection<LoginValue> pairs)
     {
         var user = OraStream.Encoding.GetBytes(options.User);
         WriteFunction(phase).WriteByte(user.Length > 0 ? 1 : 0).WriteNumber(user.Length).WriteNumber(mode)
             .WriteByte(1).WriteNumber(pairs.Count).WriteByte(1).WriteByte(1);
         if (user.Length > 0) stream.WriteBytes(user);
-        foreach (var (name, value, flags) in pairs) stream.WriteText(name).WriteText(value).WriteNumber(flags);
+        foreach (var pair in pairs) stream.WriteText(pair.Name).WriteText(pair.Value).WriteNumber(pair.Flags);
     }
 
     /// <summary>Começa um pedido. Os cursores que ninguém lê mais vão de carona.</summary>
@@ -605,15 +629,16 @@ internal sealed class OraSession : IDisposable
 
     private void WriteDefine(OraColumn column)
     {
-        var isText = column.FetchType is OraType.Varchar or OraType.Char or OraType.Long;
+        const int maximumLong = 0x3FFFFFFF;
+        var isText = column.FetchType is OraType.Varchar or OraType.Char or OraType.Long or OraType.LongVarchar;
         var type = column.FetchType is OraType.RowId or OraType.UniversalRowId ? OraType.Varchar : column.FetchType;
         var size = column.FetchType switch
         {
-            OraType.Long or OraType.LongRaw => int.MaxValue,
+            OraType.Long or OraType.LongVarchar or OraType.LongRaw => maximumLong,
             OraType.RowId or OraType.UniversalRowId => 5267,
             _ => column.Size,
         };
-        stream.WriteByte(type).WriteByte(1).WriteByte(0).WriteByte(0).WriteNumber(size).WriteNumber(0).WriteNumber(0)
+        stream.WriteByte(type).WriteByte(3).WriteByte(0).WriteByte(0).WriteNumber(size).WriteNumber(0).WriteNumber(0)
             .WriteNumber(0).WriteNumber(0).WriteNumber(isText ? OraCapabilities.Utf8 : 0).WriteByte(isText ? column.IsNational ? 2 : 1 : 0).WriteNumber(0);
         if (version >= OraCapabilities.Version12R2) stream.WriteNumber(0);
     }
@@ -753,6 +778,7 @@ internal sealed class OraSession : IDisposable
         }
 
         if (number != 0) failure = new OraException(number, stream.ReadText().TrimEnd(), Math.Max(0, offset));
+        if (failure is { EndsSession: true }) Abort();
         isFinished = true;
     }
 
@@ -923,7 +949,7 @@ internal sealed class OraSession : IDisposable
     private object? ReadValue(OraColumn column, OraResult result)
     {
         var type = column.FetchType;
-        if (column.Size == 0 && type is not (OraType.Long or OraType.LongRaw or OraType.UniversalRowId)) return null;
+        if (column.Size == 0 && !IsLong(type) && type != OraType.UniversalRowId) return null;
         switch (type)
         {
             case OraType.RowId:
@@ -958,18 +984,18 @@ internal sealed class OraSession : IDisposable
 
         var bytes = stream.ReadBytes(DatabaseSession.MaximumValueBytes, out var wasCut);
         if (wasCut) result.HasCutValue = true;
-        if (type is OraType.Long or OraType.LongRaw) stream.SkipNumbers(2);
+        if (IsLong(type)) stream.SkipNumbers(2);
         if (bytes is null) return null;
         return type switch
         {
-            OraType.Varchar or OraType.Char or OraType.Long => TextOf(column).GetString(bytes),
-            OraType.Number or OraType.Integer => OraValues.ReadNumber(bytes),
+            OraType.Varchar or OraType.Char or OraType.Long or OraType.LongVarchar => TextOf(column).GetString(bytes),
+            OraType.Number or OraType.Integer => new LongNumber(OraValues.ReadNumber(bytes)),
             OraType.Date or OraType.Timestamp or OraType.TimestampZone or OraType.TimestampLocal => OraValues.ReadDate(bytes),
             OraType.IntervalYears => OraValues.ReadIntervalYears(bytes),
             OraType.IntervalDays => OraValues.ReadIntervalDays(bytes),
             OraType.BinaryFloat => OraValues.ReadFloat(bytes),
             OraType.BinaryDouble => OraValues.ReadDouble(bytes),
-            OraType.Boolean => bytes[bytes.Length - 1] == 1,
+            OraType.Boolean => bytes[bytes.Length - 1] == 1 ? "true" : "false",
             _ => bytes,
         };
     }
@@ -983,12 +1009,7 @@ internal sealed class OraSession : IDisposable
     private void EndExecute(OraResult result, bool isQuery)
     {
         if (lastCursor != 0) result.Cursor = lastCursor;
-        if (!isQuery)
-        {
-            if (failure is null) result.RowsAffected = lastCount;
-            return;
-        }
-
+        if (!isQuery) return;
         result.HasMore = failure is null;
         if (failure?.Number == NoDataFound) failure = null;
     }
@@ -1010,5 +1031,15 @@ internal sealed class OraSession : IDisposable
             Array.Clear(characters, 0, characters.Length);
             if (pointer != IntPtr.Zero) Marshal.ZeroFreeGlobalAllocUnicode(pointer);
         }
+    }
+
+    /// <summary>Um dos pares de nome e valor do login.</summary>
+    private sealed class LoginValue(string name, string value, int flags = 0)
+    {
+        public string Name { get; } = name;
+
+        public string Value { get; } = value;
+
+        public int Flags { get; } = flags;
     }
 }

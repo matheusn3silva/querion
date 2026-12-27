@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Text;
+using Querion.Core.Drivers;
 
 namespace Querion.Oracle.Protocol;
 
@@ -15,6 +16,7 @@ internal static class OraType
     public const int Date = 12;
     public const int Raw = 23;
     public const int LongRaw = 24;
+    public const int LongVarchar = 94;
     public const int Char = 96;
     public const int BinaryFloat = 100;
     public const int BinaryDouble = 101;
@@ -39,6 +41,18 @@ internal static class OraValues
 {
     private const string RowIdLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     private const long IntervalMiddle = 0x80000000;
+
+    /// <summary>
+    /// Nome do tipo, para os que a tela trata de forma especial. Uma coluna DATE também guarda a hora, então não pode ser
+    /// mostrada como uma data só.
+    /// </summary>
+    public static string NameOf(int type) => type switch
+    {
+        OraType.Number or OraType.Integer => "numeric",
+        OraType.BinaryFloat => "real",
+        OraType.BinaryDouble => "double precision",
+        _ => "",
+    };
 
     /// <summary>
     /// Número com todos os dígitos, em texto: um NUMBER tem até 40, mais do que cabe nos números do .NET. O primeiro
@@ -69,40 +83,33 @@ internal static class OraValues
         return (isPositive ? "" : "-") + (whole.Length > 0 ? whole : "0") + (fraction.Length > 0 ? "." + fraction : "");
     }
 
-    /// <summary>Data como o SQL Developer mostra, da maior parte para a menor. Vai até o ano 4712 antes de Cristo.</summary>
-    public static string ReadDate(byte[] value)
+    /// <summary>
+    /// Data e hora. O Oracle vai do ano 4712 antes de Cristo ao 9999 e guarda bilionésimos de segundo. O que não cabe na data
+    /// do .NET vira texto.
+    /// </summary>
+    public static object ReadDate(byte[] value)
     {
         if (value.Length < 7) throw OraConnectionException.NotOracle();
         var year = ((value[0] - 100) * 100) + value[1] - 100;
         var hasZone = value.Length >= 13 && value[11] != 0;
         var nanoseconds = value.Length >= 11 ? ToInt32(value, 7) : 0;
         int month = value[2], day = value[3], hour = value[4] - 1, minute = value[5] - 1, second = value[6] - 1;
-        var zone = "";
-        if (hasZone && (value[11] & 0x80) == 0)
+        if (year is > 1 and < 9999 && nanoseconds % 100 == 0)
         {
-            // O servidor manda a hora em UTC, com o fuso ao lado.
-            var offset = new TimeSpan(value[11] - 20, value[12] - 60, 0);
-            if (year is > 1 and < 9999)
-            {
-                var local = new DateTime(year, month, day, hour, minute, second) + offset;
-                (year, month, day, hour, minute, second) = (local.Year, local.Month, local.Day, local.Hour, local.Minute, local.Second);
-                zone = " " + (offset < TimeSpan.Zero ? "-" : "+") + offset.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
-            }
-            else
-            {
-                zone = " UTC";
-            }
-        }
-        else if (hasZone)
-        {
-            // Fuso com nome, como America/Sao_Paulo. O número dele depende de uma tabela do servidor.
-            zone = " UTC";
+            var moment = new DateTime(year, month, day, hour, minute, second).AddTicks(nanoseconds / 100);
+            if (!hasZone) return moment;
+
+            // O servidor manda a hora em UTC, com o fuso ao lado. Um fuso com nome, como America/Sao_Paulo, vem com o número
+            // dele em uma tabela do servidor, então a hora fica em UTC.
+            var hasName = (value[11] & 0x80) != 0;
+            var offset = hasName ? TimeSpan.Zero : new TimeSpan(value[11] - 20, value[12] - 60, 0);
+            return new DateTimeOffset(moment, TimeSpan.Zero).ToOffset(offset);
         }
 
         var text = string.Format(
             CultureInfo.InvariantCulture, "{0}{1:0000}-{2:00}-{3:00} {4:00}:{5:00}:{6:00}", year < 0 ? "-" : "", Math.Abs(year), month, day, hour, minute, second);
         if (nanoseconds > 0) text += "." + nanoseconds.ToString("000000000", CultureInfo.InvariantCulture).TrimEnd('0');
-        return text + zone;
+        return hasZone ? text + " UTC" : text;
     }
 
     /// <summary>Anos e meses, como "+02-06".</summary>

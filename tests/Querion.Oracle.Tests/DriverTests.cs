@@ -11,33 +11,21 @@ namespace Querion.Oracle.Tests;
 /// <summary>O driver contra um Oracle de verdade.</summary>
 [TestClass]
 [DoNotParallelize]
-public sealed class DriverTests
+public sealed class DriverTests : OracleTest
 {
-    public TestContext TestContext { get; set; } = null!;
-
-    [TestInitialize]
-    public void Start()
-    {
-        TestServer.Require();
-        TestServer.StartRelay();
-    }
-
-    [TestCleanup]
-    public void Stop() => TestServer.StopRelay(TestContext);
-
     [TestMethod]
     public void Entra_e_consulta()
     {
         using var session = TestServer.Open();
         TestContext.WriteLine($"Oracle {session.ServerVersion}");
-        Assert.AreEqual("1", One(session, "SELECT 1 FROM dual"));
+        Assert.AreEqual("1", session.ReadOne("SELECT 1 FROM dual"));
     }
 
     [TestMethod]
     public void Senha_errada_e_servico_desconhecido()
     {
-        Assert.AreEqual(1017, Assert.ThrowsExactly<OraException>(() => TestServer.Open(password: "errada")).Number);
-        var refused = Assert.ThrowsExactly<OraConnectionException>(() => TestServer.Open(service: "nao_existe"));
+        Assert.AreEqual(1017, Assert.ThrowsExactly<OraException>(() => TestServer.Open(TestServer.Settings(password: "errada"))).Number);
+        var refused = Assert.ThrowsExactly<OraConnectionException>(() => TestServer.Open(TestServer.Settings(service: "nao_existe")));
         Assert.AreEqual(OraProblem.Refused, refused.Problem);
         Assert.AreEqual(12514, refused.Number);
     }
@@ -63,22 +51,24 @@ public sealed class DriverTests
     [DataRow("CAST(-2.25 AS BINARY_FLOAT)", "-2.25")]
     [DataRow("TO_CLOB('texto grande')", "texto grande")]
     [DataRow("TO_NCLOB('texto €')", "texto €")]
+    [DataRow("TO_TIMESTAMP('2026-12-27 10:20:30.123456789', 'YYYY-MM-DD HH24:MI:SS.FF9')", "2026-12-27 10:20:30.123456789")]
+    [DataRow("CAST(TIMESTAMP '2026-12-27 10:20:30 +00:00' AS TIMESTAMP WITH LOCAL TIME ZONE) - TIMESTAMP '2026-12-27 10:20:30 +00:00'", "+00 00:00:00")]
     [DataRow("EMPTY_CLOB()", null)]
     [DataRow("CAST(NULL AS CLOB)", null)]
     public void Le_cada_tipo(string expression, string? expected)
     {
         using var session = TestServer.Open();
-        Assert.AreEqual(expected, One(session, $"SELECT {expression} FROM dual"));
-        Assert.AreEqual("2", One(session, "SELECT 2 FROM dual"), "A resposta anterior não foi lida até o fim.");
+        Assert.AreEqual(expected, session.ReadOne($"SELECT {expression} FROM dual"));
+        Assert.AreEqual("2", session.ReadOne("SELECT 2 FROM dual"), "A resposta anterior não foi lida até o fim.");
     }
 
     [TestMethod]
     public void Le_bytes_e_endereco_da_linha()
     {
         using var session = TestServer.Open();
-        CollectionAssert.AreEqual(new byte[] { 1, 0xAB }, (byte[])Row(session, "SELECT HEXTORAW('01AB') FROM dual")[0]!);
-        CollectionAssert.AreEqual(new byte[] { 1, 0xAB }, (byte[])Row(session, "SELECT TO_BLOB(HEXTORAW('01AB')) FROM dual")[0]!);
-        var row = Row(session, "SELECT ROWID, ROWIDTOCHAR(ROWID) FROM dual");
+        CollectionAssert.AreEqual(new byte[] { 1, 0xAB }, (byte[])session.ReadRow("SELECT HEXTORAW('01AB') FROM dual")[0]!);
+        CollectionAssert.AreEqual(new byte[] { 1, 0xAB }, (byte[])session.ReadRow("SELECT TO_BLOB(HEXTORAW('01AB')) FROM dual")[0]!);
+        var row = session.ReadRow("SELECT ROWID, ROWIDTOCHAR(ROWID) FROM dual");
         Assert.AreEqual(row[1], row[0]);
     }
 
@@ -94,7 +84,7 @@ public sealed class DriverTests
             while (result.Rows.Count > 0)
             {
                 var row = result.Rows.Dequeue();
-                Assert.AreEqual(expected.ToString(), row[0]);
+                Assert.AreEqual(expected.ToString(), row[0]!.ToString());
                 Assert.AreEqual("igual", row[1]);
                 Assert.AreEqual(expected % 3 == 0 ? null : "x" + expected, row[2]);
                 expected++;
@@ -124,12 +114,12 @@ public sealed class DriverTests
         {
             while (result.Rows.Count == 0) session.Fetch(result);
             var row = result.Rows.Dequeue();
-            Assert.AreEqual(line.ToString(), row[0]);
+            Assert.AreEqual(line.ToString(), row[0]!.ToString());
             StringAssert.StartsWith((string)row[1]!, "çx");
         }
 
         session.CloseCursor(result);
-        Assert.AreEqual("3", One(session, "SELECT 3 FROM dual"));
+        Assert.AreEqual("3", session.ReadOne("SELECT 3 FROM dual"));
     }
 
     [TestMethod]
@@ -140,7 +130,7 @@ public sealed class DriverTests
         Assert.AreEqual(942, error.Number);
         Assert.AreEqual(3, error.Line);
         StringAssert.Contains(error.Message, "ORA-00942");
-        Assert.AreEqual("4", One(session, "SELECT 4 FROM dual"));
+        Assert.AreEqual("4", session.ReadOne("SELECT 4 FROM dual"));
     }
 
     [TestMethod]
@@ -161,14 +151,14 @@ public sealed class DriverTests
         Assert.IsFalse(session.HasTransaction);
         Assert.AreEqual(3, session.Execute("INSERT INTO querion_teste SELECT LEVEL, 'a' FROM dual CONNECT BY LEVEL <= 3").RowsAffected);
         Assert.IsTrue(session.HasTransaction);
-        Assert.AreEqual("0", One(other, "SELECT COUNT(*) FROM querion_teste"));
+        Assert.AreEqual("0", other.ReadOne("SELECT COUNT(*) FROM querion_teste"));
         session.Rollback();
         Assert.IsFalse(session.HasTransaction);
-        Assert.AreEqual("0", One(session, "SELECT COUNT(*) FROM querion_teste"));
+        Assert.AreEqual("0", session.ReadOne("SELECT COUNT(*) FROM querion_teste"));
 
         session.Execute("INSERT INTO querion_teste VALUES (1, 'b')");
         session.Commit();
-        Assert.AreEqual("1", One(other, "SELECT COUNT(*) FROM querion_teste"));
+        Assert.AreEqual("1", other.ReadOne("SELECT COUNT(*) FROM querion_teste"));
         Assert.AreEqual(0, session.Execute("UPDATE querion_teste SET nome = 'c' WHERE id = 99").RowsAffected);
         session.Rollback();
         session.Execute("DROP TABLE querion_teste");
@@ -193,11 +183,11 @@ public sealed class DriverTests
             var clock = Stopwatch.StartNew();
             using var timer = new Timer(_ => session.RequestCancel(), null, 500, Timeout.Infinite);
             var error = Assert.ThrowsExactly<OraException>(
-                () => session.Execute("SELECT COUNT(*) FROM all_objects a, all_objects b, all_objects c WHERE a.object_id + b.object_id = c.object_id * 3"));
+                () => session.Execute(TestServer.Endless));
             Assert.AreEqual(1013, error.Number);
             TestContext.WriteLine($"Parou em {clock.ElapsedMilliseconds - 500} ms");
             Assert.IsLessThan(3000, clock.ElapsedMilliseconds);
-            Assert.AreEqual("5", One(session, "SELECT 5 FROM dual"));
+            Assert.AreEqual("5", session.ReadOne("SELECT 5 FROM dual"));
         }
     }
 
@@ -223,18 +213,7 @@ public sealed class DriverTests
             }
 
             cancel.Wait();
-            Assert.AreEqual("6", One(session, "SELECT 6 FROM dual"));
+            Assert.AreEqual("6", session.ReadOne("SELECT 6 FROM dual"));
         }
     }
-
-    private static object?[] Row(OraSession session, string sql)
-    {
-        var result = session.Execute(sql);
-        while (result.Rows.Count == 0 && result.HasMore) session.Fetch(result);
-        var row = result.Rows.Dequeue();
-        session.CloseCursor(result);
-        return row;
-    }
-
-    private static string? One(OraSession session, string sql) => Convert.ToString(Row(session, sql)[0], System.Globalization.CultureInfo.InvariantCulture) is { Length: > 0 } text ? text : null;
 }

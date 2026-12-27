@@ -81,10 +81,14 @@ public sealed class ProtocolTests
     }
 
     [TestMethod]
-    public void Cada_tipo_vai_uma_vez_so()
+    [DataRow(OraCapabilities.Version12 - 1, false)]
+    [DataRow(OraCapabilities.Version12, true)]
+    [DataRow(OraCapabilities.Newest, true)]
+    public void Cada_tipo_vai_uma_vez_so(int version, bool hasNewSummary)
     {
-        var types = OraCapabilities.Types().Select(t => t.Type).ToList();
+        var types = OraCapabilities.Types((byte)version).Select(t => t.Type).ToList();
         CollectionAssert.AllItemsAreUnique(types);
+        Assert.AreEqual(hasNewSummary, types.Contains(612), "O formato do fim de cada resposta não é o que o driver espera.");
         Assert.IsTrue(new[] { 1, 2, 8, 12, 23, 24, 96, 100, 101, 112, 113, 180, 181, 182, 183, 208, 231, 252 }.Except([252]).All(types.Contains));
     }
 }
