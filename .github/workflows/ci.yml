@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_call:
+    inputs:
+      versao:
+        description: Número da versão, sem o prefixo da tag
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  compilar:
+    name: compilar
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      VERSAO: ${{ inputs.versao || '0.0.0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compilar
+        run: dotnet build -c Release "-p:Version=$env:VERSAO"
+
+      - name: Testar
+        run: dotnet test -c Release --no-build
+
+      - name: Verificar o .exe
+        run: ./scripts/verificar-exe.ps1 -Pasta src/Querion.SqlServer/bin/Release/net462 -Versao $env:VERSAO
+
+      - name: Guardar o .exe
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe
+          archive: false
+          if-no-files-found: error
