@@ -2,7 +2,7 @@
 
 Cliente SQL portátil para Windows. É um único `.exe`, sem instalação, para consultar e corrigir dados em computadores que não têm SSMS nem SQL Developer.
 
-> **Em construção.** Ainda não há versão para baixar. Por enquanto, o programa só abre uma janela vazia.
+> **Em construção.** O programa já conecta ao SQL Server e consulta, mas ainda não altera dados: só executa `SELECT`.
 
 ## O que a versão 1.0 vai fazer
 

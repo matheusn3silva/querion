@@ -21,6 +21,18 @@ public sealed class CellTextTests
     }
 
     [TestMethod]
+    public void Decimais_ficam_junto_dos_segundos()
+    {
+        var date = new DateTime(2026, 12, 26, 20, 30, 15, 250);
+        Assert.AreEqual("26/12/2026 20:30:15,25 -03:00", CellText.Format(new DateTimeOffset(date, TimeSpan.FromHours(-3)), "datetimeoffset"));
+
+        CultureInfo.CurrentCulture = new CultureInfo("en-US");
+        var text = CellText.Format(date, "datetime");
+        StringAssert.StartsWith(text, "12/26/2026 8:30:15.25");
+        StringAssert.EndsWith(text, "PM");
+    }
+
+    [TestMethod]
     public void Encurta_e_deixa_em_uma_linha()
     {
         Assert.AreEqual("a  b", CellText.Format("a\r\nb", "varchar"));

@@ -16,7 +16,7 @@ internal static class CellText
         bool flag => flag ? "1" : "0",
         byte[] bytes => FormatBytes(bytes),
         DateTime date => FormatDate(date, typeName),
-        DateTimeOffset date => date.ToString("G", CultureInfo.CurrentCulture) + Fraction(date.Ticks) + date.ToString(" zzz", CultureInfo.InvariantCulture),
+        DateTimeOffset date => date.ToString(DateTimePattern(date.Ticks) + " zzz", CultureInfo.CurrentCulture),
         IFormattable formattable => formattable.ToString(null, CultureInfo.CurrentCulture),
         _ => Shorten(value.ToString() ?? ""),
     };
@@ -38,14 +38,18 @@ internal static class CellText
     private static string FormatDate(DateTime date, string typeName) =>
         string.Equals(typeName, "date", StringComparison.OrdinalIgnoreCase)
             ? date.ToString("d", CultureInfo.CurrentCulture)
-            : date.ToString("G", CultureInfo.CurrentCulture) + Fraction(date.Ticks);
+            : date.ToString(DateTimePattern(date.Ticks), CultureInfo.CurrentCulture);
 
-    private static string Fraction(long ticks)
+    /// <summary>Data e hora como no Windows do usuário, com os decimais logo depois dos segundos.</summary>
+    private static string DateTimePattern(long ticks)
     {
+        var culture = CultureInfo.CurrentCulture;
+        var pattern = culture.DateTimeFormat.ShortDatePattern + " " + culture.DateTimeFormat.LongTimePattern;
         var fraction = ticks % TimeSpan.TicksPerSecond;
-        if (fraction == 0) return "";
-        return CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator
-            + fraction.ToString("0000000", CultureInfo.InvariantCulture).TrimEnd('0');
+        if (fraction == 0) return pattern;
+
+        var digits = fraction.ToString("0000000", CultureInfo.InvariantCulture).TrimEnd('0');
+        return pattern.Replace("ss", $"ss'{culture.NumberFormat.NumberDecimalSeparator}{digits}'");
     }
 
     private static string FormatBytes(byte[] bytes)
