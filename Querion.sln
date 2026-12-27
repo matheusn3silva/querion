@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Querion.Postgres", "src\Que
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Querion.Postgres.Tests", "tests\Querion.Postgres.Tests\Querion.Postgres.Tests.csproj", "{E46396EA-E9B8-4968-9958-FD3A7980154E}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Querion.Oracle.Tests", "tests\Querion.Oracle.Tests\Querion.Oracle.Tests.csproj", "{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -87,6 +89,18 @@ Global
 		{E46396EA-E9B8-4968-9958-FD3A7980154E}.Release|x64.Build.0 = Release|Any CPU
 		{E46396EA-E9B8-4968-9958-FD3A7980154E}.Release|x86.ActiveCfg = Release|Any CPU
 		{E46396EA-E9B8-4968-9958-FD3A7980154E}.Release|x86.Build.0 = Release|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Debug|x64.Build.0 = Debug|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Debug|x86.Build.0 = Debug|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Release|x64.ActiveCfg = Release|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Release|x64.Build.0 = Release|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Release|x86.ActiveCfg = Release|Any CPU
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -97,5 +111,6 @@ Global
 		{34F209A0-E49C-4612-9501-4FB19E6B95C1} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{A1CCB56F-461E-44DA-93DC-24DFD69932B7} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{E46396EA-E9B8-4968-9958-FD3A7980154E} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{BCF6C9EF-A2AD-4B19-B7E9-C6211A3085F6} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal
