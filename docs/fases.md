@@ -72,4 +72,4 @@ Leia o CLAUDE.md e a pasta docs. Execute a fase 4 de docs/fases.md. Faça uma re
 
 ## Fase 5: Oracle e PostgreSQL
 
-Comece por uma decisão, não por código: leia "Riscos já conhecidos" em `docs/arquitetura.md`, compare as opções e atualize o documento. Depois, um `.exe` por vez.
+Comece por uma decisão, não por código: leia "Oracle e PostgreSQL" em `docs/arquitetura.md`. A comparação está pronta, e falta o dono escolher. Depois, um `.exe` por vez.

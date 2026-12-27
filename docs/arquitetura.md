@@ -109,6 +109,13 @@ A linguagem não evita o aviso do Windows. São três camadas:
 | Certificado EV | US$ 400 ou mais por ano | Não compensa: desde 2024 não pula mais o SmartScreen |
 | Certificado autoassinado | Grátis | Não serve: para o Windows equivale a não assinar |
 
+**Para pedir à SignPath**, só o dono pode fazer, porque o pedido é em nome dele. Ela exige:
+
+- Verificação em duas etapas na conta do GitHub.
+- Uma versão já publicada na mesma forma que será assinada (a 0.1.0 serve).
+- Uma seção "Code signing policy" no `README.md`, com quem aprova cada assinatura e a frase sobre privacidade. O texto exato está nos [termos](https://signpath.org/terms). Só inclua depois da aprovação: ele afirma que a assinatura já vem da SignPath.
+- Aprovação manual do dono a cada versão.
+
 Assine toda versão com a mesma identidade e não altere o arquivo depois. Lance versões estáveis e espaçadas: arquivo novo precisa reconquistar confiança.
 
 Fontes: [reputação no SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation), [opções de assinatura](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options), [países do Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart), [termos da SignPath Foundation](https://signpath.org/terms), [Certum](https://shop.certum.eu/open-source-code-signing-on-simplysign.html).
@@ -130,8 +137,38 @@ O que foi conferido antes da versão 1.0, e os limites que ficam:
 - **CSV:** os valores saem como estão no banco. Um texto que começa com `=` pode ser lido como fórmula pelo Excel, como acontece com o CSV de qualquer ferramenta. Trocar o valor evitaria isso, mas estragaria o dado para quem vai importá-lo.
 - **Procedure:** o que ela grava por conta própria não dá para impedir, só avisar antes e perceber depois.
 
-## Riscos já conhecidos para Oracle e PostgreSQL
+## Oracle e PostgreSQL: comparação para a fase 5
 
-- **Oracle:** o driver oficial dispensa instalar cliente Oracle, mas a versão atual exige .NET Framework 4.7.2, que não vem no Server 2016. A licença dele é da Oracle, não é código aberto, então a assinatura gratuita da SignPath provavelmente não vale para esse `.exe`.
-- **PostgreSQL:** o driver Npgsql só funciona com .NET Framework até a versão 8; a atual é a 11. Será preciso escolher entre ficar na 8 ou usar outra base nesse `.exe`.
-- Nos dois, o driver é uma DLL que precisa ser embutida, então o arquivo será maior que o do SQL Server.
+Levantado em dezembro de 2026. **Nada foi escolhido:** toda opção abaixo exige uma decisão do dono. Tamanho e tempo de abertura ainda não foram medidos.
+
+### PostgreSQL
+
+| Opção | A favor | Contra |
+|---|---|---|
+| **Npgsql 8 no .NET Framework** (recomendada) | Driver oficial e maduro, com licença de código aberto. Mantém a mesma base do SQL Server | É a última versão para .NET Framework (a atual é a 11). Traz pelo menos 7 outras DLLs, que precisam ser embutidas e carregadas da memória |
+| Npgsql atual no .NET moderno | Driver sempre em dia | Leva o .NET inteiro dentro do `.exe` e muda a base do programa |
+| Driver próprio | Sem dependência e bem menor. O protocolo é aberto e documentado | O login e a criptografia passam a ser responsabilidade nossa |
+
+Antes de decidir, faça um protótipo com o Npgsql 8 e meça o tamanho, a abertura e a reação do antivírus às DLLs embutidas.
+
+### Oracle
+
+| Opção | A favor | Contra |
+|---|---|---|
+| Driver oficial, linha 19 | Dispensa o cliente Oracle e funciona com .NET Framework 4.6.2 | A licença é da Oracle e não é de código aberto: contraria a regra do `CLAUDE.md` e impede a assinatura da SignPath |
+| Driver oficial, linha 23 | É a mais nova | O mesmo problema de licença, e exige .NET Framework 4.7.2, que não vem no Server 2016 |
+| `System.Data.OracleClient`, do Windows | Sem dependência | Está obsoleto e exige o cliente Oracle instalado, o que anula a ideia do Querion |
+| Driver próprio | Sem dependência | O protocolo não é documentado oficialmente. Trabalho grande e arriscado |
+
+**Recomendação:** fazer o PostgreSQL primeiro. O Oracle só anda se o dono aceitar uma exceção à regra de licença só para esse `.exe`, com outra forma de assinatura.
+
+### O que muda na confirmação
+
+O fluxo é o mesmo, mas as garantias do SQL Server não valem nos outros dois:
+
+- **`SELECT` pode alterar dados**, por meio de uma função. Execute toda consulta em uma transação somente leitura, para o próprio servidor recusar a alteração.
+- **Não há níveis de transação.** Um `COMMIT` no script grava na hora, então precisa ser bloqueado sempre.
+- **PostgreSQL:** qualquer erro invalida a transação. O `SELECT` de conferência precisa de um `SAVEPOINT` antes.
+- **Oracle:** um comando de estrutura grava o que estiver pendente. O bloqueio desses comandos deixa de ser só cautela e passa a ser obrigatório.
+
+Fontes: [Npgsql 8](https://www.npgsql.org/doc/release-notes/8.0.html), [Npgsql 9](https://www.npgsql.org/doc/release-notes/9.0.html), [pacote Npgsql](https://www.nuget.org/packages/Npgsql/8.0.9), [driver Oracle 19](https://www.nuget.org/packages/Oracle.ManagedDataAccess/19.33.0), [driver Oracle 23](https://www.nuget.org/packages/Oracle.ManagedDataAccess), [licença da Oracle](https://www.oracle.com/downloads/licenses/distribution-license.html).
