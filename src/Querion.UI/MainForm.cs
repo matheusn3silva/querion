@@ -23,7 +23,7 @@ internal sealed class MainForm : Form
     private WorkTab active;
     private bool isClosing;
 
-    public MainForm(string productName, IDatabaseProvider provider, ConnectionStore store, IPasswordProtector protector)
+    public MainForm(IDatabaseProvider provider, ConnectionStore store, IPasswordProtector protector)
     {
         this.provider = provider;
         this.store = store;
@@ -37,7 +37,7 @@ internal sealed class MainForm : Form
         Icon = AppIcon.Load() ?? Icon;
         KeyPreview = true;
         StartPosition = FormStartPosition.CenterScreen;
-        Text = productName;
+        Text = $"Querion para {provider.Product.Name}";
 
         // Em telas pequenas, como a de um servidor por acesso remoto, a janela não passa da área visível.
         var area = Screen.PrimaryScreen?.WorkingArea.Size ?? new Size(1120, 700);

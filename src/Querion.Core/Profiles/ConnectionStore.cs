@@ -27,8 +27,9 @@ internal sealed class ConnectionStore
 
     public event Action? Changed;
 
-    public static string DefaultPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Querion", "conexoes.json");
+    /// <summary>Caminho de um arquivo de conexões na pasta do usuário.</summary>
+    public static string PathOf(string file) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Querion", file);
 
     public IReadOnlyList<SavedConnection> Connections => connections;
 

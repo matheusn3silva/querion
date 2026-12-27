@@ -10,6 +10,7 @@ internal sealed class MessageView : Panel
     private readonly Label title = new() { AutoSize = true, Font = Theme.Fonts.Title };
     private readonly Label advice = new() { AutoSize = true, Font = Theme.Fonts.Interface };
     private readonly FlatButton goToLine = new("");
+    private readonly FlatButton runAsChange = new("Executar com confirmação") { Visible = false };
     private readonly Label caption = new() { AutoSize = true, Font = Theme.Fonts.Interface, ForeColor = Theme.MutedText };
     private readonly TextBox body = new()
     {
@@ -24,6 +25,7 @@ internal sealed class MessageView : Panel
 
     private int line;
     private bool hasSeparator;
+    private bool hasOffer;
 
     public MessageView()
     {
@@ -32,12 +34,16 @@ internal sealed class MessageView : Panel
         ForeColor = Theme.Text;
         ResizeRedraw = true;
         goToLine.Click += (_, _) => LineRequested?.Invoke(line);
-        Controls.AddRange([title, advice, goToLine, caption, body]);
+        runAsChange.Click += (_, _) => ChangeRequested?.Invoke();
+        Controls.AddRange([title, advice, runAsChange, goToLine, caption, body]);
         Render("", "", "");
     }
 
     /// <summary>O usuário quer ver a linha do editor.</summary>
     public event Action<int>? LineRequested;
+
+    /// <summary>O usuário quer executar, com confirmação, a consulta que altera dados.</summary>
+    public event Action? ChangeRequested;
 
     public string Title => title.Text;
 
@@ -48,8 +54,12 @@ internal sealed class MessageView : Panel
     /// <summary>Mostra um problema ou um resumo.</summary>
     /// <param name="text">Texto original do banco ou mensagens da execução.</param>
     /// <param name="errorLine">Linha do editor, ou nulo quando não se sabe.</param>
-    public void Render(string titleText, string adviceText, string text, bool isProblem = false, int? errorLine = null, string captionText = "")
+    /// <param name="offersChange">Mostra o botão que executa de novo, com confirmação.</param>
+    public void Render(
+        string titleText, string adviceText, string text, bool isProblem = false, int? errorLine = null, string captionText = "", bool offersChange = false)
     {
+        hasOffer = offersChange;
+        runAsChange.Visible = offersChange;
         title.Text = titleText;
         title.ForeColor = isProblem ? Theme.Danger : Theme.Text;
         title.Visible = titleText.Length > 0;
@@ -81,6 +91,7 @@ internal sealed class MessageView : Panel
         title.MaximumSize = advice.MaximumSize = new Size(width, 0);
         Place(title, Dpi.Px(6), -Dpi.Px(3));
         Place(advice, Dpi.Px(12), -Dpi.Px(3));
+        Place(runAsChange, Dpi.Px(10), 0);
         Place(goToLine, Dpi.Px(18), 0);
         if (hasSeparator) y += Dpi.Px(12);
         Place(caption, Dpi.Px(6), -Dpi.Px(3));
@@ -105,5 +116,5 @@ internal sealed class MessageView : Panel
 
     /// <summary>Control.Visible diz falso quando a página inteira está escondida; aqui vale só o conteúdo.</summary>
     private bool IsShown(Control control) =>
-        control == goToLine ? line > 0 : control.Text.Length > 0;
+        control == goToLine ? line > 0 : control == runAsChange ? hasOffer : control.Text.Length > 0;
 }

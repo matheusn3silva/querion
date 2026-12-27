@@ -12,12 +12,14 @@ internal sealed class SyntaxMap
     /// <summary>Acima disso, o texto fica sem cores para a digitação continuar imediata.</summary>
     private const int MaximumLength = 1_000_000;
 
+    private readonly SqlDialect dialect;
     private readonly string text;
     private readonly int[] lineStarts;
     private readonly List<SqlToken> tokens;
 
-    public SyntaxMap(TextDocument document)
+    public SyntaxMap(TextDocument document, SqlDialect dialect)
     {
+        this.dialect = dialect;
         lineStarts = new int[document.LineCount];
         var builder = new StringBuilder();
         for (var i = 0; i < lineStarts.Length; i++)
@@ -29,7 +31,7 @@ internal sealed class SyntaxMap
         }
 
         text = builder.ToString();
-        tokens = text.Length <= MaximumLength ? SqlLexer.Tokenize(text) : [];
+        tokens = text.Length <= MaximumLength ? dialect.Tokenize(text) : [];
     }
 
     public int LongestLine { get; }
@@ -69,7 +71,7 @@ internal sealed class SyntaxMap
         SqlTokenKind.Comment => Theme.SqlComment,
         SqlTokenKind.Text => Theme.SqlText,
         SqlTokenKind.Number => Theme.SqlNumber,
-        SqlTokenKind.Word when SqlKeywords.Contains(text.Substring(token.Start, token.Length)) => Theme.SqlKeyword,
+        SqlTokenKind.Word when dialect.IsKeyword(text.Substring(token.Start, token.Length)) => Theme.SqlKeyword,
         _ => null,
     };
 }

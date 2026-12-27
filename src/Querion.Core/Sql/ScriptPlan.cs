@@ -45,8 +45,10 @@ internal sealed class ScriptPlan
     private readonly HashSet<string> tables = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<RiskyStatement> withoutWhere = [];
     private readonly List<string?> databases = [];
+    private readonly SqlDialect dialect;
     private readonly int firstLine;
     private bool wasAuthorized;
+    private bool hidesRows;
     private long openTransactions;
     private long commits;
     private string? firstTable;
@@ -54,10 +56,12 @@ internal sealed class ScriptPlan
     private bool maySkipCommands;
     private bool mayUseOtherDatabase;
 
-    private ScriptPlan(string script, int firstLine)
+    /// <summary>Use <see cref="SqlDialect.CreatePlan"/>.</summary>
+    public ScriptPlan(SqlDialect dialect, string script, int firstLine)
     {
+        this.dialect = dialect;
         this.firstLine = firstLine;
-        var batches = BatchSplitter.Split(script);
+        var batches = dialect.Split(script);
         Batches = batches;
         if (batches.Count == 0)
         {
@@ -68,8 +72,8 @@ internal sealed class ScriptPlan
         for (var i = 0; i < batches.Count; i++)
         {
             var batch = batches[i];
-            var statements = SqlClassifier.Classify(batch.Text);
-            Problem = FindStructure(batch, statements) ?? FindLoop(batch, statements) ?? FollowTransactions(batch, statements);
+            var statements = dialect.Classify(batch.Text);
+            Problem = FindRefused(batch, statements) ?? FindLoop(batch, statements) ?? FollowTransactions(batch, statements);
             if (Problem is not null) return;
             var hasSelect = false;
             foreach (var statement in statements)
@@ -98,6 +102,12 @@ internal sealed class ScriptPlan
     /// <summary>Todos os comandos são conhecidos. Só assim dá para afirmar que nada foi gravado.</summary>
     public bool IsPredictable => Unpredictable is null;
 
+    /// <summary>Um código do servidor, como uma procedure, pode gravar antes da confirmação.</summary>
+    public bool MayCommitAlone => !IsPredictable && dialect.CodeCanCommit;
+
+    /// <summary>A contagem do servidor inclui todas as linhas que o script altera.</summary>
+    public bool CountsEveryRow => IsPredictable && !hidesRows;
+
     /// <summary>Tem ROLLBACK da transação inteira.</summary>
     public bool RollsBack { get; private set; }
 
@@ -107,8 +117,11 @@ internal sealed class ScriptPlan
     /// <summary>Cria ou usa tabela temporária, que some quando a conexão fecha.</summary>
     public bool UsesTemporary { get; private set; }
 
-    /// <summary>Tem USE, que troca o banco da aba.</summary>
+    /// <summary>Muda onde os próximos comandos procuram as tabelas: USE ou SET search_path.</summary>
     public bool ChangesDatabase { get; private set; }
+
+    /// <summary>Tem SET search_path. Como a tabela temporária, ele só vale enquanto a conexão durar.</summary>
+    public bool ChoosesPath { get; private set; }
 
     /// <summary>Pode alterar dados em mais de um banco.</summary>
     public bool HasManyDatabases => databases.Count > 1;
@@ -119,10 +132,19 @@ internal sealed class ScriptPlan
     /// <summary>Falso enquanto houver um aviso que o usuário ainda não aceitou.</summary>
     public bool IsAuthorized => wasAuthorized || (withoutWhere.Count == 0 && IsPredictable);
 
-    public static ScriptPlan Create(string script, int firstLine) => new(script, firstLine);
-
     /// <summary>O usuário leu o aviso e quer executar mesmo assim.</summary>
     public void Authorize() => wasAuthorized = true;
+
+    /// <summary>
+    /// O servidor recusou um SELECT porque ele altera dados, por meio de uma função. O usuário quer executar com
+    /// confirmação, como qualquer outra alteração.
+    /// </summary>
+    public void TreatAsChange()
+    {
+        Mode = ScriptMode.Transaction;
+        Unpredictable ??= new RiskyStatement("SELECT", null, LineOf(Batches[0]));
+        Authorize();
+    }
 
     /// <summary>Onde o script altera dados, como em "Vendas" ou "Vendas e Financeiro".</summary>
     /// <param name="current">Banco da aba antes da execução.</param>
@@ -140,16 +162,11 @@ internal sealed class ScriptPlan
     private int LineOf(SqlBatch batch, SqlStatement statement) =>
         LineOf(batch) + BatchSplitter.LineAt(batch.Text, statement.Position) - 1;
 
-    private QueryNote? FindStructure(SqlBatch batch, IReadOnlyList<SqlStatement> statements)
+    private QueryNote? FindRefused(SqlBatch batch, IReadOnlyList<SqlStatement> statements)
     {
         foreach (var statement in statements)
         {
-            if (statement.Kind != SqlStatementKind.Structure) continue;
-            return new QueryNote(
-                $"{statement.Command} está bloqueado no Querion",
-                "O Querion consulta e altera dados, mas não muda a estrutura do banco. Nada deste script foi executado."
-                    + Environment.NewLine + Environment.NewLine + "Tabelas temporárias, como #teste, são permitidas.",
-                line: LineOf(batch, statement));
+            if (dialect.Refuse(statement) is { } reason) return reason.At(LineOf(batch, statement));
         }
 
         return null;
@@ -273,6 +290,7 @@ internal sealed class ScriptPlan
                 return;
             case SqlStatementKind.Setup:
                 if (statement.Command == "USE") RegisterUse(batch, statement.Name, hasSelectBefore);
+                if (statement.Command == "SET search_path") ChangesDatabase = ChoosesPath = true;
                 return;
             case SqlStatementKind.Temporary:
                 UsesTemporary = true;
@@ -282,6 +300,7 @@ internal sealed class ScriptPlan
                 var table = statement.Name ?? "?";
                 firstTable ??= table;
                 tables.Add(table);
+                hidesRows |= statement.HidesRows;
                 AddDatabase(statement.Database ?? databaseInUse);
                 if (statement.MissingWhere) withoutWhere.Add(new RiskyStatement(statement.Command, statement.Name, LineOf(batch, statement)));
                 break;

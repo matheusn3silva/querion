@@ -10,6 +10,8 @@ namespace Querion.Core;
 /// <summary>O que muda de um banco para outro.</summary>
 internal interface IDatabaseProvider
 {
+    DatabaseProduct Product { get; }
+
     /// <summary>Abre uma conexão. Avisos do servidor vão para <paramref name="onMessage"/>.</summary>
     Task<DbConnection> OpenAsync(ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token);
 
@@ -30,8 +32,9 @@ internal interface IDatabaseProvider
     /// <summary>Prepara a conexão para um SELECT que não pode derrubar a transação aberta.</summary>
     Task PrepareCheckAsync(DbConnection connection, CancellationToken token);
 
-    /// <summary>Grava. Se terminar sem erro, a alteração está gravada.</summary>
-    Task CommitAsync(DbConnection connection, CancellationToken token);
+    /// <summary>Grava. Um erro significa que não dá para saber se gravou.</summary>
+    /// <returns>Falso se o servidor respondeu que não gravou.</returns>
+    Task<bool> CommitAsync(DbConnection connection, CancellationToken token);
 
     /// <summary>Desfaz, se houver o que desfazer, e devolve a conexão ao estado normal.</summary>
     Task RollbackAsync(DbConnection connection, CancellationToken token);

@@ -16,10 +16,10 @@ using Querion.Core;
 using Querion.Core.Profiles;
 using Querion.UI;
 
-namespace Querion.SqlServer.Tests;
+namespace Querion.Tests.Screens;
 
 /// <summary>Abre a janela de verdade e usa os controles como o usuário usaria.</summary>
-internal sealed class ScreenTest(MainForm form, ConnectionStore store)
+internal sealed class ScreenTest(MainForm form, ConnectionStore store, string product)
 {
     public static void Run(IDatabaseProvider provider, Func<ScreenTest, Task> test, float zoom = 1)
     {
@@ -34,12 +34,12 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store)
 
             // As conexões salvas do teste ficam longe das de quem roda os testes.
             var store = new ConnectionStore(Path.Combine(folder, "conexoes.json"));
-            using var form = new MainForm("Querion para SQL Server", provider, store, new DpapiPasswordProtector());
+            using var form = new MainForm(provider, store, new DpapiPasswordProtector());
             form.Shown += async (_, _) =>
             {
                 try
                 {
-                    await test(new ScreenTest(form, store));
+                    await test(new ScreenTest(form, store, provider.Product.Name));
                     finished = true;
                 }
                 catch (Exception error)
@@ -129,14 +129,15 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store)
 
     public void SetClientSize(int width, int height) => form.ClientSize = new Size(Dpi.Px(width), Dpi.Px(height));
 
-    public async Task ConnectAsync(string server, string? user = null)
+    public async Task ConnectAsync(string server, string? user = null, string password = "senha-de-teste")
     {
         Find<TextBox>("Servidor").Text = server;
         if (user is not null)
         {
-            Find<RadioButton>("Usuário do SQL Server").Checked = true;
+            // Quando o banco só tem um tipo de login, a escolha não aparece.
+            if (All<RadioButton>(Tab).SingleOrDefault(r => r.Text == $"Usuário do {product}") is { } choice) choice.Checked = true;
             Find<TextBox>("Usuário").Text = user;
-            Find<TextBox>("Senha").Text = "senha-de-teste";
+            Find<TextBox>("Senha").Text = password;
         }
 
         await ConnectAsync();

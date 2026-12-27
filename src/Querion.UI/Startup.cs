@@ -9,7 +9,7 @@ namespace Querion.UI;
 /// <summary>Início comum a todos os executáveis do Querion.</summary>
 internal static class Startup
 {
-    public static void Run(string productName, Func<IDatabaseProvider> createProvider)
+    public static void Run(Func<IDatabaseProvider> createProvider)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -31,8 +31,9 @@ internal static class Startup
             "Querion",
             MessageBoxButtons.OK,
             MessageBoxIcon.Error);
+        var provider = createProvider();
         Application.Run(new MainForm(
-            productName, createProvider(), new ConnectionStore(ConnectionStore.DefaultPath), new DpapiPasswordProtector()));
+            provider, new ConnectionStore(ConnectionStore.PathOf(provider.Product.ConnectionsFile)), new DpapiPasswordProtector()));
     }
 
     private static int? ReadInstalledRelease()

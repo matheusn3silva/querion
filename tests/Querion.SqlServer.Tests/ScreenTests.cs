@@ -8,6 +8,7 @@ using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Querion.Core.Profiles;
 using Querion.Core.Tests.Execution;
+using Querion.Tests.Screens;
 using Querion.UI;
 
 namespace Querion.SqlServer.Tests;

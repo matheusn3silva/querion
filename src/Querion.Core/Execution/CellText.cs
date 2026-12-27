@@ -32,7 +32,8 @@ internal static class CellText
     /// <summary>Números ficam alinhados à direita.</summary>
     public static bool IsNumber(string typeName) => typeName.ToUpperInvariant() switch
     {
-        "TINYINT" or "SMALLINT" or "INT" or "BIGINT" or "DECIMAL" or "NUMERIC" or "MONEY" or "SMALLMONEY" or "FLOAT" or "REAL" => true,
+        "TINYINT" or "SMALLINT" or "INT" or "INTEGER" or "BIGINT" or "DECIMAL" or "NUMERIC" or "MONEY" or "SMALLMONEY" => true,
+        "FLOAT" or "REAL" or "DOUBLE PRECISION" => true,
         _ => false,
     };
 

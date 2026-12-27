@@ -6,6 +6,12 @@ internal enum DatabaseErrorKind
 
     /// <summary>A identidade do servidor não pôde ser confirmada. O usuário decide se continua.</summary>
     UntrustedCertificate,
+
+    /// <summary>O servidor não tem criptografia. O usuário decide se continua.</summary>
+    Unencrypted,
+
+    /// <summary>Uma consulta tentou alterar dados, e o servidor recusou.</summary>
+    NeedsWriting,
 }
 
 /// <summary>Um erro em três partes: o que houve, o que fazer e o texto original do banco.</summary>

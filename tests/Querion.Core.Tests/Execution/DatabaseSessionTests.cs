@@ -30,7 +30,7 @@ public sealed class DatabaseSessionTests
     public async Task O_bloqueio_diz_o_comando_e_a_linha_do_editor()
     {
         using var session = await ConnectAsync();
-        var run = session.Start(ScriptPlan.Create("SELECT 1\r\nGO\r\nSELECT 2\r\nDROP TABLE Pedidos", firstLine: 10), rowLimit: 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1\r\nGO\r\nSELECT 2\r\nDROP TABLE Pedidos", firstLine: 10), rowLimit: 10);
         await run.Completion;
         Assert.AreEqual(13, run.Note!.Line);
         StringAssert.StartsWith(run.Note.Title, "DROP TABLE");
@@ -44,6 +44,23 @@ public sealed class DatabaseSessionTests
         Assert.AreEqual(QueryOutcome.Completed, run.Outcome);
         CollectionAssert.AreEqual(new[] { "SELECT 1", "SELECT 1", "SELECT 2" }, database.Sent);
         Assert.HasCount(3, run.Results);
+    }
+
+    [TestMethod]
+    public async Task O_aviso_do_servidor_vai_para_a_execucao_atual()
+    {
+        database.Execute = (sql, _) =>
+        {
+            database.SendMessage(sql);
+            return Task.FromResult(FakeDatabase.Table(0));
+        };
+        using var session = await ConnectAsync();
+        foreach (var script in new[] { "SELECT 'um'", "SELECT 'dois'" })
+        {
+            var run = await RunAsync(session, script);
+            Assert.AreEqual(script, run.Messages[0]);
+            session.CloseIfIdle(TimeSpan.Zero);
+        }
     }
 
     [TestMethod]
@@ -128,7 +145,7 @@ public sealed class DatabaseSessionTests
         var answer = new TaskCompletionSource<DbDataReader>();
         database.Execute = (_, _) => answer.Task;
         using var session = await ConnectAsync();
-        var run = session.Start(ScriptPlan.Create("SELECT 1", 1), 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1", 1), 10);
         session.CloseIfIdle(TimeSpan.Zero);
         answer.SetResult(FakeDatabase.Table(1));
         await run.Completion;
@@ -147,7 +164,7 @@ public sealed class DatabaseSessionTests
             return FakeDatabase.Table(0);
         };
         using var session = await ConnectAsync();
-        var run = session.Start(ScriptPlan.Create("SELECT 1", 1), 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1", 1), 10);
         await sent.Task;
         await session.StopAsync();
         Assert.AreEqual(QueryOutcome.Cancelled, run.Outcome);
@@ -167,7 +184,7 @@ public sealed class DatabaseSessionTests
             return never.Task;
         };
         using var session = await ConnectAsync();
-        var run = session.Start(ScriptPlan.Create("SELECT 1", 1), 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1", 1), 10);
         await sent.Task;
 
         var clock = Stopwatch.StartNew();
@@ -200,7 +217,7 @@ public sealed class DatabaseSessionTests
 
     private static async Task<QueryRun> RunAsync(DatabaseSession session, string script, int rowLimit = 1000)
     {
-        var run = session.Start(ScriptPlan.Create(script, 1), rowLimit);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan(script, 1), rowLimit);
         await run.Completion;
         return run;
     }

@@ -29,7 +29,7 @@ internal sealed class QueryView : Panel
     private readonly FlatButton stop = new("■  Parar", ButtonKind.Danger) { AccessibleName = "Parar", TabStop = false };
     private readonly ComboBox databases = CreateChoice("Banco", 170);
     private readonly ComboBox limits = CreateChoice("Limite de linhas", 88);
-    private readonly CodeEditor editor = new() { AccessibleName = "Comando SQL", Dock = DockStyle.Fill };
+    private readonly CodeEditor editor;
     private readonly ProgressLine progress = new() { Dock = DockStyle.Top };
     private readonly SwitchBar pages = new("Resultado", "Mensagens");
     private readonly FlatButton export = new("Exportar CSV") { Height = Dpi.Px(26), TabStop = false };
@@ -47,6 +47,9 @@ internal sealed class QueryView : Panel
 
     private QueryRun? run;
 
+    /// <summary>Script da última execução.</summary>
+    private ScriptPlan? lastPlan;
+
     /// <summary>Aviso sobre o resultado de um SELECT feito com uma alteração pendente, ou vazio.</summary>
     private string resultNote = "";
 
@@ -60,6 +63,7 @@ internal sealed class QueryView : Panel
     {
         session = connection.Session;
         connectionName = connection.Name;
+        editor = new CodeEditor(session.Product.Dialect) { AccessibleName = "Comando SQL", Dock = DockStyle.Fill };
         band = new ConfirmationBand(connection.Name) { Visible = false };
         toolbar = CreateToolbar();
         SuspendLayout();
@@ -81,6 +85,7 @@ internal sealed class QueryView : Panel
         export.Click += async (_, _) => await ExportAsync();
         grid.ExportRequested += async () => await ExportAsync();
         messages.LineRequested += editor.GoToLine;
+        messages.ChangeRequested += RunAsChange;
         refresh.Tick += (_, _) => RenderRun();
         countdown.Tick += (_, _) => RenderPending();
         band.UndoRequested += async () => await DecideAsync(confirm: false);
@@ -134,6 +139,7 @@ internal sealed class QueryView : Panel
 
     private bool IsRunning => refresh.Enabled;
 
+    private string OriginalCaption => $"Mensagem original do {session.Product.Name}";
 
     public void FocusEditor() => editor.Focus();
 
@@ -229,7 +235,7 @@ internal sealed class QueryView : Panel
         UpdateState();
         var script = editor.HasSelection ? editor.SelectedText : editor.Text;
         var firstLine = editor.HasSelection ? editor.SelectionFirstLine : 1;
-        var plan = await Task.Run(() => ScriptPlan.Create(script, firstLine));
+        var plan = await Task.Run(() => session.Product.Dialect.CreatePlan(script, firstLine));
         if (IsDisposed) return;
 
         // Com alteração pendente, a sessão recusa tudo que não for SELECT. Não há o que autorizar.
@@ -253,8 +259,17 @@ internal sealed class QueryView : Panel
         Start(plan);
     }
 
+    /// <summary>O servidor recusou uma consulta que altera dados, e o usuário quer executar com confirmação.</summary>
+    private void RunAsChange()
+    {
+        if (IsRunning || isBusy || lastPlan is null || session.Pending is not null) return;
+        lastPlan.TreatAsChange();
+        Start(lastPlan);
+    }
+
     private void Start(ScriptPlan plan)
     {
+        lastPlan = plan;
         editor.ErrorLine = null;
         resultChoice.Items.Clear();
         information.Visible = false;
@@ -316,7 +331,8 @@ internal sealed class QueryView : Panel
                 before + note.Original,
                 note.IsProblem,
                 note.Line,
-                note.Original is null ? "" : "Mensagem original do SQL Server");
+                note.Original is null ? "" : OriginalCaption,
+                note.NeedsWriting && session.Pending is null);
             editor.ErrorLine = note.Line;
             if (note.IsProblem || resultCount == 0) pages.Selected = MessagePage;
         }
@@ -498,7 +514,7 @@ internal sealed class QueryView : Panel
         {
             if (IsDisposed) return;
             var described = session.Describe(reason);
-            messages.Render(described.Title, described.Advice, described.Original, isProblem: true, captionText: "Mensagem original do SQL Server");
+            messages.Render(described.Title, described.Advice, described.Original, isProblem: true, captionText: OriginalCaption);
             pages.Selected = MessagePage;
         }
 
