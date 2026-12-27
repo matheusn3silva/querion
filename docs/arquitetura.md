@@ -153,17 +153,29 @@ O que foi conferido antes da versão 1.0, e os limites que ficam:
 
 ## Oracle e PostgreSQL: comparação para a fase 5
 
-Levantado em dezembro de 2026. **Nada foi escolhido:** toda opção abaixo exige uma decisão do dono. Tamanho e tempo de abertura ainda não foram medidos.
+Levantado em dezembro de 2026. **Nada foi escolhido:** toda opção abaixo exige uma decisão do dono.
 
 ### PostgreSQL
 
 | Opção | A favor | Contra |
 |---|---|---|
-| **Npgsql 8 no .NET Framework** (recomendada) | Driver oficial e maduro, com licença de código aberto. Mantém a mesma base do SQL Server | É a última versão para .NET Framework (a atual é a 11). Traz pelo menos 7 outras DLLs, que precisam ser embutidas e carregadas da memória |
+| **Driver próprio** (recomendada) | Sem dependência, e o `.exe` continua pequeno. O protocolo é aberto e documentado, e o servidor manda os valores já em texto, que é o que a grade mostra | O login passa a ser responsabilidade nossa. Entra com senha; a conta do Windows (Kerberos) fica de fora |
+| Npgsql 8 no .NET Framework | Driver oficial e maduro, com licença de código aberto | É a última versão para .NET Framework (a atual é a 11). São 31 DLLs embutidas e carregadas da memória |
 | Npgsql atual no .NET moderno | Driver sempre em dia | Leva o .NET inteiro dentro do `.exe` e muda a base do programa |
-| Driver próprio | Sem dependência e bem menor. O protocolo é aberto e documentado | O login e a criptografia passam a ser responsabilidade nossa |
 
-Antes de decidir, faça um protótipo com o Npgsql 8 e meça o tamanho, a abertura e a reação do antivírus às DLLs embutidas.
+Dois protótipos com o mesmo programa mínimo, em um Windows 11, contra um PostgreSQL 17 no mesmo computador. A consulta traz 1.000 linhas:
+
+| Medida | Driver próprio | Npgsql 8 |
+|---|---|---|
+| Tamanho do `.exe` | 23 KB | 4,1 MB |
+| Abrir a janela | 0,16 a 0,23 s | 0,14 a 0,20 s |
+| Primeira conexão e consulta, com TLS | 0,11 a 0,16 s | 0,67 a 0,90 s |
+| Memória, com TLS | 13 MB | 17 MB |
+| Antivírus do Windows | Nada encontrado | Nada encontrado |
+
+- **O que é nosso no driver próprio:** o login (SCRAM-SHA-256, conferido com o exemplo oficial da RFC 7677) e a leitura das mensagens. A criptografia da conexão é a do Windows (`SslStream`), e os cálculos do login também usam as funções do Windows.
+- **TLS:** no alvo 4.6.2 é preciso pedir o TLS 1.2 pelo nome. A opção de deixar o Windows escolher não existe nessa versão.
+- **Não medido:** Windows Server 2016, outros antivírus e servidores na nuvem.
 
 ### Oracle
 
@@ -180,9 +192,10 @@ Antes de decidir, faça um protótipo com o Npgsql 8 e meça o tamanho, a abertu
 
 O fluxo é o mesmo, mas as garantias do SQL Server não valem nos outros dois:
 
-- **`SELECT` pode alterar dados**, por meio de uma função. Execute toda consulta em uma transação somente leitura, para o próprio servidor recusar a alteração.
+- **`SELECT` pode alterar dados**, por meio de uma função. Execute toda consulta em uma transação somente leitura, para o próprio servidor recusar a alteração. No PostgreSQL 17, a função não consegue religar a escrita.
 - **Não há níveis de transação.** Um `COMMIT` no script grava na hora, então precisa ser bloqueado sempre.
 - **PostgreSQL:** qualquer erro invalida a transação. O `SELECT` de conferência precisa de um `SAVEPOINT` antes.
+- **PostgreSQL, a favor:** uma procedure com `COMMIT` dá erro dentro da nossa transação, em vez de gravar. No protocolo estendido, o servidor recusa dois comandos na mesma mensagem, o que protege de um erro nosso ao separar o script.
 - **Oracle:** um comando de estrutura grava o que estiver pendente. O bloqueio desses comandos deixa de ser só cautela e passa a ser obrigatório.
 
 Fontes: [Npgsql 8](https://www.npgsql.org/doc/release-notes/8.0.html), [Npgsql 9](https://www.npgsql.org/doc/release-notes/9.0.html), [pacote Npgsql](https://www.nuget.org/packages/Npgsql/8.0.9), [driver Oracle 19](https://www.nuget.org/packages/Oracle.ManagedDataAccess/19.33.0), [driver Oracle 23](https://www.nuget.org/packages/Oracle.ManagedDataAccess), [licença da Oracle](https://www.oracle.com/downloads/licenses/distribution-license.html).
