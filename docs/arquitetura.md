@@ -76,7 +76,7 @@ querion/
 
 **Testes com PostgreSQL:** `Querion.Postgres.Tests` usa o servidor indicado em `QUERION_POSTGRES` (`servidor:porta`) e `QUERION_POSTGRES_SENHA`, com o usuário `postgres`. No Windows, testa também as telas. O GitHub Actions roda as versões 9.6, 10, 12, 15 e 18 em Linux, e as que já vêm nas máquinas Windows. Use um servidor descartável: os testes criam e apagam tabelas, usuários e um banco.
 
-**Testes com Oracle:** `Querion.Oracle.Tests` usa `QUERION_ORACLE` (`servidor:porta/serviço`) e `QUERION_ORACLE_SENHA`, com o usuário `system`, em um servidor descartável. O fluxo "Oracle" roda separado do CI, porque cada servidor tem mais de 1 GB: quatro versões em Linux, e as telas em um Windows com o Oracle dentro do WSL.
+**Testes com Oracle:** `Querion.Oracle.Tests` usa `QUERION_ORACLE` (`servidor:porta/serviço`) e `QUERION_ORACLE_SENHA`, com o usuário `system`, em um servidor descartável. O fluxo "Oracle" roda separado do CI, porque cada servidor tem mais de 1 GB: quatro versões em Linux, e as telas em um Windows com o Oracle dentro do WSL. Lá, `scripts/rede-oracle.sh` muda a criptografia do servidor, e `QUERION_ORACLE_REDE` diz ao teste o que esperar.
 
 ## Decisões técnicas
 
@@ -218,7 +218,7 @@ O fluxo é o mesmo do SQL Server, mas as garantias são outras:
 
 O protocolo não é documentado, mas há dois drivers de código aberto que o implementam por inteiro: o python-oracledb, da própria Oracle, e o go-ora. O nosso foi escrito a partir da leitura deles, com os avisos em `LICENCAS-DE-TERCEIROS.md`. Nenhum código deles vai no `.exe`.
 
-**O que aceitamos em troca:** uma versão futura do Oracle pode mudar algo que só um teste mostra. Por isso o GitHub Actions roda os testes em Oracle 11, 18, 21 e 23. O mínimo é o 11.2.
+**O que aceitamos em troca:** uma versão futura do Oracle pode mudar algo que só um teste mostra. Por isso o GitHub Actions roda os testes em Oracle 11, 18, 21 e 23. O mínimo é o 11.2. O formato da criptografia nativa também fica por nossa conta; o AES e o SHA são os do .NET.
 
 ### Como a confirmação funciona
 
@@ -236,9 +236,30 @@ O fluxo é o mesmo. O que muda por baixo:
 ### Conexão
 
 - Login por senha, com as provas do Oracle 11 e do 12 em diante. A senha nunca vai aberta, e o servidor também precisa provar que a conhece. `SYS` não entra.
-- **Ainda sem criptografia:** nem TCPS, nem a nativa da Oracle. Fora do próprio computador, a tela avisa antes de usar a senha, e continuar vale só para aquela sessão. Um servidor que exige criptografia é recusado, com explicação.
+- A criptografia é pedida sempre. Veja abaixo.
 - `ALTER SESSION` só aceita `CURRENT_SCHEMA` e as opções `NLS_*`. Um formato de data que se perde com a conexão impede o próximo script, como o `search_path` no PostgreSQL.
 - `CLOB` e `BLOB` chegam junto da linha, até 1 MB por valor. `BFILE`, objetos e cursores aparecem só com o nome do tipo. A saída do `DBMS_OUTPUT` não aparece.
+
+### Criptografia
+
+O Oracle tem duas, e as duas vêm em todas as edições:
+
+- **Nativa da Oracle:** o programa pede sempre, sem o usuário configurar nada. Aceita só AES. Ela protege de quem escuta a rede, mas não usa certificado: a única prova de que o servidor é o verdadeiro é ele conhecer a senha, no login.
+- **TCPS:** o TLS 1.2 do Windows, com as mesmas regras de certificado do SQL Server. É escolhida com `tcps://` antes do nome ou pela porta 2484.
+
+Quem confirma a criptografia nos testes é o servidor (`v$session_connect_info`). Cada situação foi testada em Oracle de verdade:
+
+| Servidor | O que acontece |
+|---|---|
+| Como vem de fábrica, do 18 em diante | Conecta em AES-256, sem pergunta |
+| Oracle 11 | Usa AES-256, mas combina a chave com só 512 bits, o que hoje pode ser quebrado. Avisa que a criptografia é fraca |
+| Criptografia obrigatória (`REQUIRED`) | Igual aos dois primeiros |
+| Criptografia recusada (`REJECTED`) | Avisa antes do login que a conexão não é criptografada |
+| TCPS com certificado próprio | Avisa que não confirmou a identidade |
+| TCPS que exige um certificado (wallet) em cada computador | Não conecta, com explicação |
+| Só aceita o formato novo da nativa (`SQLNET.ALLOW_WEAK_CRYPTO_CLIENTS = FALSE`) | Não conecta, com explicação |
+
+Nos avisos, "Conectar mesmo assim" vale só para aquela sessão. Um servidor no próprio computador dispensa os avisos.
 
 **Não testado:** RAC, servidores na nuvem, Oracle 12 e 19, e bancos que não usam UTF-8.
 

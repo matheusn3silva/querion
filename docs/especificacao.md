@@ -137,9 +137,9 @@ Vale o que está acima para o PostgreSQL sobre `SELECT` que altera dados, comand
 |---|---|
 | Versão | 11.2 em diante |
 | Login | Só usuário e senha do Oracle. O usuário `SYS` não entra |
-| Servidor | Aceita porta, como `servidor-exemplo:1521`. Sem ela, usa 1521 |
+| Servidor | Aceita porta, como `servidor-exemplo:1521`. Sem ela, usa 1521. Com `tcps://` antes do nome, usa TCPS, na porta 2484 |
 | Serviço | Obrigatório, no campo próprio ou depois da barra, como `servidor-exemplo:1521/ORCL` |
-| Criptografia | Ainda não há. Fora do próprio computador, avisa com **Cancelar** (padrão) e **Conectar mesmo assim**. A senha nunca vai aberta |
+| Criptografia | Pedida sempre. Se o servidor recusar ou se ela for fraca, avisa, com **Cancelar** (padrão) e **Conectar mesmo assim**. No TCPS, valida o certificado. A senha nunca vai aberta |
 | Lista de bancos | Mostra os esquemas. Escolher um muda onde o servidor procura as tabelas |
 | Separação dos comandos | Ponto e vírgula. Um bloco de PL/SQL só termina em uma linha com `/` ou no fim do script |
 | Bloco `BEGIN ... END` e `CALL` | Avisa que não dá para prever o efeito; depois, o fluxo normal. Um `COMMIT` ou comando de estrutura escrito no bloco é bloqueado |

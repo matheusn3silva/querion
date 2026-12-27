@@ -77,9 +77,9 @@ Ele não é um administrador de banco: comandos que mudam a estrutura, como `DRO
 | --- | --- | --- | --- |
 | **SQL Server** | Sem mínimo definido | 2022, 2025 e LocalDB | Sim, com aviso se o certificado não for confiável |
 | **PostgreSQL** | 9.6 | 9.6, 10, 12, 15 e 18 | Sim, com aviso se o servidor não oferecer |
-| **Oracle** | 11.2 | 11, 18, 21 e 23 | Ainda não: avisa antes de conectar |
+| **Oracle** | 11.2 | 11, 18, 21 e 23 | Sim, com aviso se ela for fraca ou se o servidor não oferecer |
 
-No Oracle, o Querion não conecta em servidor que exige criptografia nem com o usuário SYS.
+No Oracle, o Querion não conecta com o usuário SYS nem em servidor que exige um certificado (wallet) em cada computador. Para usar TCPS, escreva `tcps://` antes do nome do servidor.
 
 ---
 
