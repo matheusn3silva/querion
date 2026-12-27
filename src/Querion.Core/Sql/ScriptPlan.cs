@@ -294,8 +294,8 @@ internal sealed class ScriptPlan
             case SqlStatementKind.Select:
                 return;
             case SqlStatementKind.Setup:
-                if (statement.Command == "USE") RegisterUse(batch, statement.Name, hasSelectBefore);
-                if (statement.Command == "SET search_path" || statement.Command.StartsWith("ALTER SESSION", StringComparison.Ordinal))
+                if (statement.Command is "USE" or "ALTER SESSION SET CURRENT_SCHEMA") RegisterUse(batch, statement.Name, hasSelectBefore);
+                else if (statement.Command == "SET search_path" || statement.Command.StartsWith("ALTER SESSION", StringComparison.Ordinal))
                 {
                     ChangesDatabase = true;
                     sessionSettings.Add(statement.Command);

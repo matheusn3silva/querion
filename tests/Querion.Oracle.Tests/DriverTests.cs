@@ -54,7 +54,7 @@ public sealed class DriverTests : OracleTest
     [DataRow("TO_TIMESTAMP('2026-12-27 10:20:30.123456789', 'YYYY-MM-DD HH24:MI:SS.FF9')", "2026-12-27 10:20:30.123456789")]
     [DataRow("CAST(TIMESTAMP '2026-12-27 10:20:30 +00:00' AS TIMESTAMP WITH LOCAL TIME ZONE) - TIMESTAMP '2026-12-27 10:20:30 +00:00'", "+00 00:00:00")]
     [DataRow("EMPTY_CLOB()", null)]
-    [DataRow("CAST(NULL AS CLOB)", null)]
+    [DataRow("TO_CLOB(NULL)", null)]
     public void Le_cada_tipo(string expression, string? expected)
     {
         using var session = TestServer.Open();

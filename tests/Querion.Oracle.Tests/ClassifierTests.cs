@@ -29,7 +29,7 @@ public sealed class ClassifierTests
     [DataRow("UPDATE (SELECT a FROM t) SET a = 1 WHERE a = 2", null)]
     [DataRow("UPDATE \"Pedidos\" SET (a, b) = (SELECT 1, 2 FROM dual) WHERE id = 1", "Pedidos")]
     [DataRow("DELETE pedidos WHERE id = 1", "pedidos")]
-    [DataRow("DELETE FROM pedidos@filial WHERE id = 1", "pedidos")]
+    [DataRow("DELETE FROM pedidos@filial WHERE id = 1", "pedidos@filial")]
     [DataRow("DELETE /*+ x */ FROM vendas.pedidos WHERE id = 1", "vendas.pedidos")]
     [DataRow("MERGE INTO t USING s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET t.a = 1", "t")]
     public void Alteracao_com_alcance_definido(string sql, string? table)
@@ -118,6 +118,16 @@ public sealed class ClassifierTests
     [DataRow("BEGIN\n DELETE FROM t;\n COMMIT;\nEND;", "COMMIT", 3)]
     [DataRow("DECLARE x NUMBER;\nBEGIN\n IF x = 1 THEN ROLLBACK; END IF; END;", "ROLLBACK", 3)]
     [DataRow("BEGIN COMMIT WORK; END;", "COMMIT", 1)]
+    [DataRow("BEGIN dbms_transaction.commit; END;", "COMMIT", 1)]
+    [DataRow("BEGIN\n  EXECUTE IMMEDIATE 'commit';\nEND;", "COMMIT", 2)]
+    [DataRow("BEGIN EXECUTE IMMEDIATE ('ROLLBACK'); END;", "ROLLBACK", 1)]
+    [DataRow("BEGIN EXECUTE IMMEDIATE q'[ COMMIT ]'; END;", "COMMIT", 1)]
+    [DataRow("BEGIN EXECUTE IMMEDIATE nq'!commit!'; END;", "COMMIT", 1)]
+    [DataRow("BEGIN EXECUTE IMMEDIATE '/* x */ COMMIT WORK'; END;", "COMMIT", 1)]
+    [DataRow("BEGIN EXECUTE IMMEDIATE 'BEGIN UPDATE t SET a = ''x''; COMMIT; END;'; END;", "COMMIT", 1)]
+    [DataRow("BEGIN EXECUTE IMMEDIATE 'BEGIN EXECUTE IMMEDIATE ''COMMIT''; END;'; END;", "COMMIT", 1)]
+    [DataRow("BEGIN EXECUTE IMMEDIATE 'TRUNCATE TABLE ' || nome; END;", "TRUNCATE TABLE", 1)]
+    [DataRow("BEGIN EXECUTE IMMEDIATE 'DROP TABLE t'; END;", "DROP TABLE", 1)]
     [DataRow("DECLARE PRAGMA AUTONOMOUS_TRANSACTION; BEGIN DELETE FROM t; COMMIT; END;", "COMMIT", 1)]
     [DataRow("WITH FUNCTION f RETURN NUMBER IS BEGIN COMMIT; RETURN 1; END; SELECT f FROM dual", "COMMIT", 1)]
     public void COMMIT_dentro_de_um_bloco_e_bloqueado(string sql, string command, int line)
@@ -128,7 +138,6 @@ public sealed class ClassifierTests
     }
 
     [TestMethod]
-    [DataRow("ALTER SESSION SET CURRENT_SCHEMA = vendas", "ALTER SESSION SET CURRENT_SCHEMA")]
     [DataRow("alter session set nls_date_format = 'DD/MM/YYYY'", "ALTER SESSION SET NLS_DATE_FORMAT")]
     public void Ajuste_da_conexao_dispensa_aviso(string sql, string setting)
     {
@@ -137,6 +146,26 @@ public sealed class ClassifierTests
         Assert.AreEqual(ScriptMode.ReadOnly, plan.Mode);
         Assert.IsTrue(plan.IsAuthorized && plan.ChangesDatabase);
         Assert.AreEqual(setting, plan.SessionSettings.Single());
+    }
+
+    /// <summary>O esquema volta sozinho quando a conexão cai, então não é um ajuste que se perde.</summary>
+    [TestMethod]
+    [DataRow("UPDATE pedidos SET a = 1 WHERE id = 1", "ATUAL")]
+    [DataRow("UPDATE vendas.pedidos SET a = 1 WHERE id = 1", "VENDAS")]
+    [DataRow("UPDATE \"Vendas\".pedidos SET a = 1 WHERE id = 1", "Vendas")]
+    [DataRow("DELETE FROM pedidos@filial WHERE id = 1", "link FILIAL")]
+    [DataRow("DELETE FROM vendas.pedidos@filial.exemplo WHERE id = 1", "link FILIAL.EXEMPLO")]
+    [DataRow("DELETE FROM pedidos WHERE id = 1; DELETE FROM vendas.pedidos WHERE id = 1", "ATUAL e VENDAS")]
+    [DataRow("ALTER SESSION SET CURRENT_SCHEMA = vendas; DELETE FROM pedidos WHERE id = 1", "VENDAS")]
+    [DataRow("ALTER SESSION SET CURRENT_SCHEMA = \"Vendas\"; DELETE FROM pedidos WHERE id = 1", "Vendas")]
+    [DataRow("ALTER SESSION SET CURRENT_SCHEMA = vendas; BEGIN fecha_mes; END;", "VENDAS")]
+    public void Confirmacao_diz_o_esquema_certo(string sql, string place)
+    {
+        var plan = Plan(sql);
+        Assert.IsNull(plan.Problem);
+        Assert.AreEqual(place, plan.DescribeDatabases("ATUAL"));
+        Assert.IsEmpty(plan.SessionSettings);
+        Assert.AreEqual(sql.StartsWith("ALTER"), plan.ChangesDatabase);
     }
 
     [TestMethod]

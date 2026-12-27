@@ -46,14 +46,15 @@ internal sealed class SqlStatement(
     public bool MissingWhere { get; } = missingWhere;
 
     /// <summary>
-    /// Tabela alterada, só para mostrar, nome da transação ou do ponto salvo, banco do USE ou valor do SET NOCOUNT.
+    /// Tabela alterada, só para mostrar, nome da transação ou do ponto salvo, banco ou esquema que passa a valer, ou valor do
+    /// SET NOCOUNT.
     /// </summary>
     public string? Name { get; } = name;
 
     /// <summary>Posição do valor do SET NOCOUNT no texto do lote, ou -1.</summary>
     public int NamePosition { get; } = namePosition;
 
-    /// <summary>Banco escrito no nome da tabela, como em Vendas.dbo.Pedidos, ou nulo.</summary>
+    /// <summary>Banco escrito no nome da tabela, como em Vendas.dbo.Pedidos, ou nulo. No Oracle, o esquema.</summary>
     public string? Database { get; } = database;
 
     /// <summary>O servidor não conta as linhas desta alteração, porque ela está dentro de outro comando.</summary>

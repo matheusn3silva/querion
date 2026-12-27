@@ -14,10 +14,10 @@ namespace Querion.Oracle.Sql;
 /// </remarks>
 internal sealed class OracleClassifier : StatementReader
 {
+    private readonly string sql;
+
     private OracleClassifier(string sql)
-        : base(sql, OracleLexer.Tokenize(sql))
-    {
-    }
+        : base(sql, OracleLexer.Tokenize(sql)) => this.sql = sql;
 
     /// <param name="sql">Um comando só, sem o ponto e vírgula do fim, ou um bloco de PL/SQL.</param>
     public static IReadOnlyList<SqlStatement> Classify(string sql)
@@ -88,16 +88,29 @@ internal sealed class OracleClassifier : StatementReader
     }
 
     /// <summary>
-    /// Código PL/SQL escrito no script. Se ele tiver um COMMIT ou um ROLLBACK, já dá para saber que tentaria encerrar a
-    /// transação do programa.
+    /// Código PL/SQL escrito no script. Se ele tiver um COMMIT, um ROLLBACK ou um comando de estrutura, já dá para saber que
+    /// tentaria encerrar a transação do programa. Dentro de uma procedure, quem impede é o servidor. Em um bloco solto, ele
+    /// não impede.
     /// </summary>
     private void ReadCode(string name, int first)
     {
         Add(SqlStatementKind.Execute, name, first);
         for (var i = first; i < Tokens.Count; i++)
         {
-            if (WordAt(i) is not ("COMMIT" or "ROLLBACK") || IsSymbol(i - 1, '.')) continue;
+            if (WordAt(i) == "IMMEDIATE" && WordAt(i - 1) == "EXECUTE") ReadDynamic(i + 1);
+            if (WordAt(i) is not ("COMMIT" or "ROLLBACK") || (IsSymbol(i - 1, '.') && WordAt(i - 2) != "DBMS_TRANSACTION")) continue;
             if (IsSymbol(i + 1, ';') || WordAt(i + 1) is "WORK" or "COMMENT" or "WRITE" or "FORCE") Add(SqlStatementKind.Transaction, WordAt(i), i);
+        }
+    }
+
+    /// <summary>O comando em texto de um EXECUTE IMMEDIATE. Se ele vier de uma variável, só resta o aviso.</summary>
+    private void ReadDynamic(int index)
+    {
+        while (IsSymbol(index, '(')) index++;
+        if (index >= Tokens.Count || Tokens[index].Kind != SqlTokenKind.Text) return;
+        foreach (var statement in Classify(OracleLexer.ReadText(sql, Tokens[index])))
+        {
+            if (statement.Kind is SqlStatementKind.Transaction or SqlStatementKind.Structure) Add(statement.Kind, statement.Command, index);
         }
     }
 
@@ -114,9 +127,28 @@ internal sealed class OracleClassifier : StatementReader
         }
 
         var missingWhere = word is "UPDATE" or "DELETE" && FindReserved("WHERE", command, Tokens.Count, anyDepth: false) < 0;
-        Add(new SqlStatement(
-            SqlStatementKind.DataChange, word, Tokens[command].Start, missingWhere, isMany ? null : NameAt(name, Tokens.Count)));
+        var table = isMany ? null : NameAt(name, Tokens.Count);
+        string? place = null;
+        if (table is not null)
+        {
+            var last = name;
+            while (IsSymbol(last + 1, '.') && IsName(last + 2)) last += 2;
+            if (last > name) place = SchemaAt(name);
+
+            // Um DBLINK leva a alteração para outro banco. Quem confirma precisa ver isso.
+            if (IsSymbol(last + 1, '@'))
+            {
+                var link = NameAt(last + 2, Tokens.Count) ?? "?";
+                table += "@" + link;
+                place = "link " + link.ToUpperInvariant();
+            }
+        }
+
+        Add(new SqlStatement(SqlStatementKind.DataChange, word, Tokens[command].Start, missingWhere, table, place));
     }
+
+    /// <summary>O esquema como o servidor o mostra: sem aspas, sempre em maiúsculas.</summary>
+    private string SchemaAt(int index) => Tokens[index].Kind == SqlTokenKind.QuotedName ? Unquote(index) : Unquote(index).ToUpperInvariant();
 
     /// <summary>
     /// Trocar o esquema ou o formato das datas não altera dados. Outras opções são recusadas: uma delas desliga a
@@ -128,7 +160,8 @@ internal sealed class OracleClassifier : StatementReader
         var isSingle = WordAt(command + 2) == "SET" && IsSymbol(command + 4, '=') && Tokens.Count == command + 6;
         if (isSingle && (option == "CURRENT_SCHEMA" || option.StartsWith("NLS_", StringComparison.Ordinal)))
         {
-            Add(SqlStatementKind.Setup, $"ALTER SESSION SET {option}", command);
+            var schema = option == "CURRENT_SCHEMA" && IsName(command + 5) ? SchemaAt(command + 5) : null;
+            Add(new SqlStatement(SqlStatementKind.Setup, $"ALTER SESSION SET {option}", Tokens[command].Start, name: schema));
         }
         else
         {

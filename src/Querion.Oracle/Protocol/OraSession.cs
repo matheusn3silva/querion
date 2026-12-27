@@ -174,7 +174,6 @@ internal sealed class OraSession : IDisposable
                 Exchange(type => HandleRows(type, result));
                 EndExecute(result, isQuery);
                 if (failure is not null) throw failure;
-                result.HasMore = true;
             }
 
             return result;
@@ -242,27 +241,46 @@ internal sealed class OraSession : IDisposable
         socket?.Dispose();
     }
 
+    /// <summary>
+    /// Fecha a sessão sem gravar nada. No Oracle, a despedida grava o que estiver pendente. Por isso ela só é enviada
+    /// depois que o servidor confirma que desfez. Se algo der errado, a conexão cai, e o servidor desfaz.
+    /// </summary>
     public void Dispose()
     {
-        bool canSayGoodbye;
+        const int patience = 2000;
+        bool isIdle;
         lock (gate)
         {
-            canSayGoodbye = isOpen && !isBusy;
-            isBusy = true;
+            isIdle = isOpen && !isBusy;
+            if (isIdle)
+            {
+                isBusy = true;
+                isInterrupted = false;
+            }
         }
 
-        if (canSayGoodbye)
+        try
         {
-            try
+            if (isOpen) socket.SendTimeout = socket.ReceiveTimeout = patience;
+            if (isIdle)
             {
-                socket.SendTimeout = 500;
-                WriteFunction(9);
-                stream.Send();
+                WriteFunction(15);
+                Exchange(_ => false);
+                if (failure is null && !HasTransaction)
+                {
+                    WriteFunction(9);
+                    stream.Send();
+                }
             }
-            catch (Exception error) when (error is IOException or ObjectDisposedException or SocketException)
+            else
             {
-                // Era só uma despedida.
+                // Sem este pedido, o servidor só perceberia a queda no fim do comando, com as tabelas presas até lá.
+                RequestCancel();
             }
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException or SocketException or OraException or OraConnectionException)
+        {
+            // Quem fecha não espera mais nada do servidor.
         }
 
         Abort();

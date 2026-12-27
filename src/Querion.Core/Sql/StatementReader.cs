@@ -78,7 +78,8 @@ internal abstract class StatementReader(string sql, List<SqlToken> tokens)
         return token.Length <= maximum ? sql.Substring(token.Start, token.Length) : sql.Substring(token.Start, maximum) + "…";
     }
 
-    private string Unquote(int index)
+    /// <summary>O nome sem as aspas, como foi escrito.</summary>
+    protected string Unquote(int index)
     {
         var token = Tokens[index];
         var text = sql.Substring(token.Start, token.Length);

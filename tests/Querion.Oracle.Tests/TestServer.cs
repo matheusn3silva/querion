@@ -29,6 +29,7 @@ internal static class TestServer
     private const int MaximumTraces = 12;
 
     private static Relay? relay;
+    private static OraSession? outside;
     private static int shownTraces;
 
     public static string Address => Environment.GetEnvironmentVariable("QUERION_ORACLE") ?? "";
@@ -73,12 +74,28 @@ internal static class TestServer
     public static Task<DatabaseSession> ConnectAsync(ConnectionSettings? settings = null) =>
         DatabaseSession.ConnectAsync(new OracleProvider(), settings ?? Settings(), CancellationToken.None);
 
+    /// <summary>
+    /// Outra conexão, para preparar e conferir por fora do programa. É uma só para todos os testes: abrir muitas em pouco
+    /// tempo faz o ouvinte do Oracle 11 achar que o servidor está cheio.
+    /// </summary>
+    private static OraSession Outside
+    {
+        get
+        {
+            if (outside is { IsOpen: true }) return outside;
+            outside = Open(new ConnectionSettings(Address, null, User, ToSecureString(Password)));
+
+            // Uma sessão recém-fechada pode levar um instante para soltar a tabela.
+            outside.Execute("ALTER SESSION SET DDL_LOCK_TIMEOUT = 10");
+            return outside;
+        }
+    }
+
     /// <summary>Executa por fora do programa, em outra conexão, e já grava.</summary>
     public static void Execute(params string[] commands)
     {
-        using var session = Open();
-        foreach (var command in commands) session.Execute(command);
-        session.Commit();
+        foreach (var command in commands) Outside.Execute(command);
+        Outside.Commit();
     }
 
     /// <summary>Apaga o que um teste anterior tenha deixado.</summary>
@@ -95,11 +112,7 @@ internal static class TestServer
     }
 
     /// <summary>Lê de outra conexão, só o que está gravado.</summary>
-    public static string? Read(string sql)
-    {
-        using var session = Open();
-        return session.ReadOne(sql);
-    }
+    public static string? Read(string sql) => Outside.ReadOne(sql);
 
     public static OraResult Execute(this OraSession session, string sql) => session.Execute(sql, CancellationToken.None);
 

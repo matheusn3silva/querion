@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Querion.Core.Execution;
+using Querion.Oracle.Protocol;
 using Querion.Oracle.Sql;
 
 namespace Querion.Oracle.Tests;
@@ -53,9 +54,10 @@ public sealed class ConfirmationDbTests : OracleTest
     [DataRow("BEGIN querion_desfaz_e_altera; END;")]
     [DataRow("BEGIN querion_dinamica; END;")]
     [DataRow("BEGIN querion_trata_erro; END;")]
-    [DataRow("BEGIN EXECUTE IMMEDIATE 'COMMIT'; " + Update + "; END;")]
-    [DataRow("BEGIN " + Update + "; EXECUTE IMMEDIATE 'COMMIT'; END;")]
-    [DataRow("BEGIN " + Update + "; EXECUTE IMMEDIATE 'BEGIN COMMIT; END;'; END;")]
+    [DataRow("BEGIN querion_cria_tabela; END;")]
+    [DataRow("BEGIN querion_autonoma; END;")]
+    [DataRow("BEGIN EXECUTE IMMEDIATE '" + Update + "'; END;")]
+    [DataRow("BEGIN " + Update + "; DBMS_UTILITY.EXEC_DDL_STATEMENT('CREATE TABLE querion_criada (a NUMBER)'); END;")]
     [DataRow("ALTER SESSION SET NLS_DATE_FORMAT = 'DD/MM/YYYY'; " + Update)]
     [DataRow("ALTER SESSION SET CURRENT_SCHEMA = system; " + Update)]
     [DataRow(Update + "; SELECT 1 / 0 FROM dual; DELETE FROM " + Table)]
@@ -107,7 +109,8 @@ public sealed class ConfirmationDbTests : OracleTest
     [TestMethod]
     [DataRow("BEGIN querion_confirma; END;")]
     [DataRow("BEGIN querion_dinamica; END;")]
-    [DataRow("BEGIN\n  EXECUTE IMMEDIATE 'COMMIT';\nEND;")]
+    [DataRow("BEGIN querion_autonoma; END;")]
+    [DataRow("BEGIN querion_cria_tabela; END;")]
     public async Task Codigo_com_COMMIT_e_recusado_pelo_servidor(string script)
     {
         using var session = await TestServer.ConnectAsync();
@@ -118,12 +121,13 @@ public sealed class ConfirmationDbTests : OracleTest
     }
 
     /// <summary>
-    /// O Oracle deixa uma transação autônoma gravar, e um comando de estrutura dentro de uma procedure também grava. Não dá
-    /// para impedir. O programa avisa antes, e aqui não pode dizer depois que nada foi gravado.
+    /// O servidor só impede o COMMIT dentro de procedures. Em um bloco solto, com o comando montado em uma variável, não dá
+    /// para perceber antes. O programa avisa, e aqui não pode dizer depois que nada foi gravado.
     /// </summary>
     [TestMethod]
-    [DataRow("BEGIN querion_autonoma; END;")]
-    [DataRow("BEGIN querion_cria_tabela; END;")]
+    [DataRow("DECLARE c VARCHAR2(9) := 'COM' || 'MIT'; BEGIN " + Update + "; EXECUTE IMMEDIATE c; END;")]
+    [DataRow("DECLARE c VARCHAR2(9) := 'COM' || 'MIT'; BEGIN " + Update + "; EXECUTE IMMEDIATE c; " + Update + "; END;")]
+    [DataRow("DECLARE c VARCHAR2(50) := 'CREATE TABLE querion_criada (a NUMBER)'; BEGIN " + Update + "; EXECUTE IMMEDIATE c; END;")]
     public async Task O_que_grava_sozinho_nunca_e_descrito_como_seguro(string script)
     {
         Assert.IsTrue(OracleDialect.Instance.CreatePlan(script, 1).MayCommitAlone);
@@ -131,7 +135,7 @@ public sealed class ConfirmationDbTests : OracleTest
         var run = await TestServer.RunAsync(session, script);
         var wasSaved = Read() != Original;
         TestContext.WriteLine($"Gravou: {wasSaved}. {run.Note?.Title} {run.Note?.Advice} {run.Note?.Original} Pendente: {session.Pending?.MayHaveSaved}");
-        if (run.Note is { } note) StringAssert.DoesNotMatch(note.Advice, new System.Text.RegularExpressions.Regex(@"Nada foi gravado\.$"));
+        Assert.IsTrue(!wasSaved || run.Note?.Title == "Os dados podem já ter sido gravados" || session.Pending?.MayHaveSaved == true, "Gravou sem dizer.");
         if (session.Pending is not null) await session.UndoAsync();
         await AssertCleanAsync(session);
     }
@@ -226,7 +230,7 @@ public sealed class ConfirmationDbTests : OracleTest
         using var session = await TestServer.ConnectAsync();
         var kill = await CreateKillAsync(session);
         await TestServer.RunAsync(session, Update);
-        TestServer.Execute(kill);
+        Kill(kill);
         Assert.AreEqual(ChangeResult.Lost, (await session.ConfirmAsync()).Result);
         AssertUnchanged("sessão encerrada");
     }
@@ -238,7 +242,7 @@ public sealed class ConfirmationDbTests : OracleTest
         var kill = await CreateKillAsync(session);
         var run = TestServer.Start(session, Update + "; " + TestServer.Endless);
         await Task.Delay(1000);
-        TestServer.Execute(kill);
+        Kill(kill);
         Assert.AreEqual(run.Completion, await Task.WhenAny(run.Completion, Task.Delay(10_000)));
         TestContext.WriteLine($"{run.Note!.Title}: {run.Note.Original}");
         Assert.IsTrue(run.Note.Title is "O servidor encerrou a conexão" or "A conexão com o servidor caiu", run.Note.Title);
@@ -298,6 +302,18 @@ public sealed class ConfirmationDbTests : OracleTest
         await AssertCleanAsync(session);
     }
 
+    /// <summary>Fechar a aba no meio de um comando não pode deixar a tabela presa no servidor.</summary>
+    [TestMethod]
+    public async Task Fechar_no_meio_de_um_comando_libera_a_tabela()
+    {
+        var session = await TestServer.ConnectAsync();
+        TestServer.Start(session, Update + "; " + TestServer.Endless);
+        await Task.Delay(1000);
+        session.Dispose();
+        TestServer.Execute($"LOCK TABLE {Table} IN EXCLUSIVE MODE WAIT 10");
+        AssertUnchanged("fechada no meio");
+    }
+
     /// <summary>Um cancelamento atrasado não pode atingir o comando seguinte.</summary>
     [TestMethod]
     public async Task Cancelar_muitas_vezes_nao_afeta_o_proximo_comando()
@@ -323,6 +339,19 @@ public sealed class ConfirmationDbTests : OracleTest
     {
         var id = await TestServer.ReadAsync(session, "SELECT SYS_CONTEXT('USERENV', 'SID') FROM dual");
         return $"ALTER SYSTEM KILL SESSION '{TestServer.Read($"SELECT sid || ',' || serial# FROM v$session WHERE sid = {id}")}' IMMEDIATE";
+    }
+
+    private static void Kill(string command)
+    {
+        const int marked = 31;
+        try
+        {
+            TestServer.Execute(command);
+        }
+        catch (OraException error) when (error.Number == marked)
+        {
+            // Ela estava ocupada e vai cair em seguida.
+        }
     }
 
     /// <summary>Depois da decisão, a conexão volta ao normal: sem transação aberta e só lendo.</summary>

@@ -66,7 +66,7 @@ internal sealed class Relay : IDisposable
                 new Thread(() => Copy(server, client, "servidor")) { IsBackground = true }.Start();
             }
         }
-        catch (Exception error) when (error is SocketException or ObjectDisposedException)
+        catch (Exception error) when (error is SocketException or InvalidOperationException)
         {
             Record($"intermediário encerrado: {error.Message}");
         }

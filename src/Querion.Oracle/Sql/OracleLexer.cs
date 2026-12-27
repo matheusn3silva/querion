@@ -21,6 +21,16 @@ internal static class OracleLexer
         return tokens;
     }
 
+    /// <summary>O conteúdo de um texto, sem as aspas.</summary>
+    public static string ReadText(string sql, SqlToken token)
+    {
+        var quote = sql.IndexOf('\'', token.Start);
+        var isCustom = quote > token.Start && sql[quote - 1] is 'q' or 'Q';
+        var border = isCustom ? 2 : 1;
+        var content = sql.Substring(quote + border, Math.Max(0, token.End - quote - (2 * border)));
+        return isCustom ? content : content.Replace("''", "'");
+    }
+
     private static SqlToken ReadToken(string sql, int start)
     {
         var current = sql[start];
