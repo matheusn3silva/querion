@@ -150,7 +150,7 @@ Fontes: [reputação no SmartScreen](https://learn.microsoft.com/windows/apps/pa
 1. Escreva o texto em `docs/releases/<tag>.md`, no modelo do `CLAUDE.md`, sem a linha do SHA-256. O fluxo acrescenta essa linha.
 2. Depois do teste do dono, leve a `develop` para a `main` por pull request.
 3. Crie a tag no commit da `main` e envie. O GitHub Actions compila, verifica e publica. Versões 0.x saem como pré-lançamento.
-4. No PostgreSQL e no Oracle, troque a versão nos links de download do `README.md`. O link do SQL Server já aponta sempre para a mais recente.
+4. Troque o número da versão na tabela de download do `README.md`. No PostgreSQL e no Oracle, troque também nos dois links da linha; os do SQL Server já apontam sempre para a mais recente.
 
 Mudar o fluxo de release em um pull request roda um ensaio, que faz tudo menos publicar.
 
