@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Querion.Core;
 using Querion.Core.Execution;
+using Querion.Core.Drivers;
 using Querion.Postgres.Protocol;
 
 namespace Querion.Postgres.Tests;
@@ -22,10 +23,10 @@ public sealed class ConnectionTests
     private readonly PostgresProvider provider = new();
 
     [TestInitialize]
-    public void Trata_o_servidor_falso_como_um_da_rede() => PgSocket.TrustsThisComputer = false;
+    public void Trata_o_servidor_falso_como_um_da_rede() => Network.TrustsThisComputer = false;
 
     [TestCleanup]
-    public void Volta_ao_normal() => PgSocket.TrustsThisComputer = true;
+    public void Volta_ao_normal() => Network.TrustsThisComputer = true;
 
     [TestMethod]
     public async Task Certificado_desconhecido_impede_qualquer_envio()

@@ -1,19 +1,8 @@
 using System;
 using System.Globalization;
+using Querion.Core.Drivers;
 
 namespace Querion.Postgres.Protocol;
-
-/// <summary>
-/// Número como o servidor escreveu, com todos os dígitos. O numeric vai muito além do que o decimal do .NET guarda.
-/// </summary>
-internal sealed class PgNumber(string text) : IFormattable
-{
-    /// <summary>Só troca o ponto pelo separador decimal do Windows do usuário.</summary>
-    public string ToString(string? format, IFormatProvider? provider) =>
-        text.Replace(".", NumberFormatInfo.GetInstance(provider).NumberDecimalSeparator);
-
-    public override string ToString() => text;
-}
 
 /// <summary>Transforma o texto que o servidor envia em um valor para a grade.</summary>
 internal static class PgValues
@@ -50,7 +39,7 @@ internal static class PgValues
             case Boolean:
                 return text == "t" ? "true" : "false";
             case 20 or 21 or 23 or 700 or 701 or 1700 when text.Length > 0 && text[text.Length - 1] is >= '0' and <= '9':
-                return new PgNumber(text);
+                return new LongNumber(text);
             case Date when DateTime.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date):
                 return date;
             case Timestamp when DateTime.TryParseExact(

@@ -8,6 +8,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
+using Querion.Core.Drivers;
 
 namespace Querion.Postgres.Protocol;
 
@@ -30,11 +31,8 @@ internal sealed class PgSocket : IDisposable
 
     public bool IsEncrypted { get; private set; }
 
-    /// <summary>Os testes desligam, para um servidor falso neste computador valer como um da rede.</summary>
-    internal static bool TrustsThisComputer { get; set; } = true;
-
     /// <summary>O servidor está neste computador, então nada passa pela rede.</summary>
-    public bool IsLocal => TrustsThisComputer && IPAddress.IsLoopback(Address.Address);
+    public bool IsLocal => Network.IsLocal(Address.Address);
 
     /// <summary>Acha o servidor pelo nome e conecta no primeiro endereço que responder.</summary>
     public static async Task<PgSocket> OpenAsync(PgOptions options, CancellationToken token)
@@ -44,8 +42,7 @@ internal sealed class PgSocket : IDisposable
             : await Dns.GetHostAddressesAsync(options.Host).ConfigureAwait(false);
         SocketException? failure = null;
 
-        // O IPv4 vem antes: um servidor que não escuta no IPv6 faria o Windows insistir por dois segundos.
-        foreach (var address in addresses.OrderBy(a => a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1))
+        foreach (var address in Network.Sort(addresses))
         {
             token.ThrowIfCancellationRequested();
             try
@@ -71,7 +68,7 @@ internal sealed class PgSocket : IDisposable
         try
         {
             await Task.Factory.FromAsync(socket.BeginConnect(address, null, null), socket.EndConnect).ConfigureAwait(false);
-            KeepAlive(socket);
+            Network.KeepAlive(socket);
             opened = new PgSocket(socket, address);
             await opened.EncryptAsync(options).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -98,19 +95,6 @@ internal sealed class PgSocket : IDisposable
         {
             // A conexão já estava fechada.
         }
-    }
-
-    /// <summary>Percebe uma conexão morta em cerca de 40 segundos, em vez de duas horas.</summary>
-    private static void KeepAlive(Socket socket)
-    {
-        socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
-        if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
-
-        var values = new byte[12];
-        BitConverter.GetBytes(1).CopyTo(values, 0);
-        BitConverter.GetBytes(30_000).CopyTo(values, 4);
-        BitConverter.GetBytes(1_000).CopyTo(values, 8);
-        socket.IOControl(IOControlCode.KeepAliveValues, values, null);
     }
 
     private async Task EncryptAsync(PgOptions options)

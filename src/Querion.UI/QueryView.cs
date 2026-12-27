@@ -27,7 +27,7 @@ internal sealed class QueryView : Panel
     private readonly string connectionName;
     private readonly FlatButton execute = new("▶  Executar", ButtonKind.Primary) { AccessibleName = "Executar", TabStop = false };
     private readonly FlatButton stop = new("■  Parar", ButtonKind.Danger) { AccessibleName = "Parar", TabStop = false };
-    private readonly ComboBox databases = CreateChoice("Banco", 170);
+    private readonly ComboBox databases = CreateChoice("", 170);
     private readonly ComboBox limits = CreateChoice("Limite de linhas", 88);
     private readonly CodeEditor editor;
     private readonly ProgressLine progress = new() { Dock = DockStyle.Top };
@@ -63,6 +63,7 @@ internal sealed class QueryView : Panel
     {
         session = connection.Session;
         connectionName = connection.Name;
+        databases.AccessibleName = char.ToUpperInvariant(session.Product.PlaceName[0]) + session.Product.PlaceName.Substring(1);
         editor = new CodeEditor(session.Product.Dialect) { AccessibleName = "Comando SQL", Dock = DockStyle.Fill };
         band = new ConfirmationBand(connection.Name) { Visible = false };
         toolbar = CreateToolbar();
@@ -199,7 +200,7 @@ internal sealed class QueryView : Panel
     {
         var bar = new Panel { Dock = DockStyle.Top, Font = Theme.Fonts.Interface, Height = Dpi.Px(46) };
         var separator = new Label { BackColor = Theme.FieldBorder, Size = new Size(1, Dpi.Px(20)) };
-        var databaseLabel = new Label { AutoSize = true, ForeColor = Theme.MutedText, Text = "Banco" };
+        var databaseLabel = new Label { AutoSize = true, ForeColor = Theme.MutedText, Text = databases.AccessibleName };
         var limitLabel = new Label { AutoSize = true, ForeColor = Theme.MutedText, Text = "Limite de linhas" };
         bar.Controls.AddRange([execute, stop, separator, databaseLabel, databases, limitLabel, limits]);
         bar.Layout += (_, _) =>
@@ -243,7 +244,7 @@ internal sealed class QueryView : Panel
         {
             var status = footer.Status;
             footer.Status = "Aguardando você";
-            if (Warnings.AskToRun(FindForm()!, plan, session.Database, connectionName)) plan.Authorize();
+            if (Warnings.AskToRun(FindForm()!, plan, session.Database, connectionName, session.Product.PlaceName)) plan.Authorize();
             if (IsDisposed) return;
             footer.Status = status;
         }

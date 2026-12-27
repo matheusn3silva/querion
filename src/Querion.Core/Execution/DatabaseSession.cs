@@ -99,7 +99,7 @@ internal sealed class DatabaseSession : IDisposable
         IDatabaseProvider provider, ConnectionSettings settings, CancellationToken token)
     {
         DatabaseSession? session = null;
-        var connection = await provider.OpenAsync(settings, settings.Database, message => session?.AddMessage(message), token)
+        var connection = await provider.OpenAsync(settings, null, message => session?.AddMessage(message), token)
             .ConfigureAwait(false);
         IReadOnlyList<string> databases;
         try

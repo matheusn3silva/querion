@@ -17,7 +17,7 @@ internal sealed class PostgresProvider : IDatabaseProvider
 
     public async Task<DbConnection> OpenAsync(
         ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token) =>
-        new PgConnection(await PgSession.OpenAsync(PgOptions.Create(settings, database), onMessage, token).ConfigureAwait(false), onMessage);
+        new PgConnection(await PgSession.OpenAsync(PgOptions.Create(settings, database ?? settings.Database), onMessage, token).ConfigureAwait(false), onMessage);
 
     public async Task<IReadOnlyList<string>> ListDatabasesAsync(DbConnection connection, CancellationToken token)
     {

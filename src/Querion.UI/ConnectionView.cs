@@ -39,8 +39,8 @@ internal sealed class ConnectionView : Panel
     private readonly Label heading = new() { AutoSize = true, Font = Theme.Fonts.Heading };
     private readonly Label serverLabel = CreateLabel("Servidor");
     private readonly FieldBox server = new("Servidor");
-    private readonly Label databaseLabel = CreateLabel("Banco (opcional)");
-    private readonly FieldBox database = new("Banco");
+    private readonly Label databaseLabel = CreateLabel("");
+    private readonly FieldBox database = new("");
     private readonly Label authenticationLabel = CreateLabel("Entrar com");
     private readonly RadioButton windowsAccount = new() { AutoSize = true, Checked = true, Text = "Usuário do Windows" };
     private readonly RadioButton databaseAccount = new() { AutoSize = true };
@@ -100,6 +100,8 @@ internal sealed class ConnectionView : Panel
         databaseAccount.Text = $"Usuário do {product.Name}";
         originalLabel.Text = $"Mensagem original do {product.Name}";
         server.Hint = product.ServerHint;
+        databaseLabel.Text = database.Box.AccessibleName = product.DatabaseField;
+        database.Hint = product.DatabaseHint;
         if (!product.AcceptsWindowsAccount)
         {
             databaseAccount.Checked = true;
