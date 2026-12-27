@@ -20,7 +20,7 @@ Cada banco tem o próprio programa. Baixe o `.exe` do banco que você usa e abra
 | --- | --- | --- | --- |
 | **SQL Server** | ![SQL Server](https://img.shields.io/github/v/release/matheusn3silva/querion?filter=sqlserver-v*&label=&style=flat-square) | 👉 **[Querion-SqlServer.exe](https://github.com/matheusn3silva/querion/releases/latest/download/Querion-SqlServer.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/latest) |
 | **PostgreSQL** | ![PostgreSQL](https://img.shields.io/github/v/release/matheusn3silva/querion?filter=postgres-v*&label=&style=flat-square) | 👉 **[Querion-PostgreSQL.exe](https://github.com/matheusn3silva/querion/releases/download/postgres-v1.0.0/Querion-PostgreSQL.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/tag/postgres-v1.0.0) |
-| **Oracle** | ![Oracle](https://img.shields.io/github/v/release/matheusn3silva/querion?filter=oracle-v*&label=&style=flat-square) | 👉 **[Querion-Oracle.exe](https://github.com/matheusn3silva/querion/releases/download/oracle-v1.0.0/Querion-Oracle.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/tag/oracle-v1.0.0) |
+| **Oracle** | ![Oracle](https://img.shields.io/github/v/release/matheusn3silva/querion?filter=oracle-v*&label=&style=flat-square) | 👉 **[Querion-Oracle.exe](https://github.com/matheusn3silva/querion/releases/download/oracle-v1.1.0/Querion-Oracle.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/tag/oracle-v1.1.0) |
 
 As versões anteriores estão na [página de versões](https://github.com/matheusn3silva/querion/releases).
 
