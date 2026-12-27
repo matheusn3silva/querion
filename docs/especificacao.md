@@ -47,6 +47,7 @@ O desenho de cada tela está em [telas.md](telas.md).
 ## Conexão
 
 - Campos: servidor, banco (opcional), autenticação (Windows ou SQL), usuário e senha.
+- O campo Servidor vazio mostra como informar a porta: `servidor,porta`. O Querion também aceita `servidor:porta`.
 - **Salvar a conexão** guarda servidor, usuário e cor. **Salvar a senha** é uma opção separada, desmarcada por padrão. As duas só acontecem depois que a conexão funciona.
 - A conexão usa criptografia e valida o certificado. Muitos servidores internos usam certificado próprio e vão falhar nessa validação. Nesse caso, mostre: "Não foi possível confirmar a identidade deste servidor", com **Cancelar** (padrão) e **Conectar mesmo assim**. Nunca aceite em silêncio.
 - Erros em português claro, com o texto original do SQL Server disponível logo abaixo.
