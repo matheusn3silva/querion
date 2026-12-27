@@ -87,14 +87,12 @@ jobs:
       - name: Compilar
         run: dotnet build -c Release
 
-      - name: Ligar o Oracle
-        run: ./scripts/ligar-oracle.ps1
-
-      - name: Testar telas e banco
-        run: dotnet test tests/Querion.Oracle.Tests -c Release -f net472 --no-build --logger "console;verbosity=detailed"
-
-      - name: Medir abertura, memória e uso com um banco
+      # Tudo em um passo: o Windows desliga o Linux quando termina o passo que o ligou.
+      - name: Ligar o Oracle, testar telas e banco e medir
         run: |
+          ./scripts/ligar-oracle.ps1
+          dotnet test tests/Querion.Oracle.Tests -c Release -f net472 --no-build --logger "console;verbosity=detailed" -- MSTest.TestTimeout=150000
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/medir.ps1 -Exe src/Querion.Oracle/bin/Release/net462/Querion-Oracle.exe -Servidor $env:QUERION_ORACLE `
             -Usuario system -VariavelSenha QUERION_ORACLE_SENHA -Consulta 'SELECT * FROM all_objects WHERE ROWNUM <= 1000' -Captura 'ora-10-exe-real'
 

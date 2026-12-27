@@ -26,10 +26,11 @@ Start-Process wsl "-d $linux -u root -- podman run --rm --name oracle --network 
 for ($i = 0; $i -lt 200; $i++) {
     wsl -d $linux -u root -- sh -c 'podman exec oracle healthcheck.sh > /dev/null 2>&1'
     if ($LASTEXITCODE -eq 0) {
-        'QUERION_ORACLE=127.0.0.1:1521/FREEPDB1' >> $env:GITHUB_ENV
-        "QUERION_ORACLE_SENHA=$senha" >> $env:GITHUB_ENV
+        # O servidor só dura até o fim do passo, então as variáveis valem para os próximos comandos dele.
+        $env:QUERION_ORACLE = '127.0.0.1:1521/FREEPDB1'
+        $env:QUERION_ORACLE_SENHA = $senha
         Write-Host "O Oracle ligou depois de $($i * 2) segundos."
-        exit 0
+        return
     }
     Start-Sleep 2
 }
