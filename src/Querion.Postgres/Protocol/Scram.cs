@@ -21,7 +21,7 @@ internal sealed class Scram
     private readonly string user;
     private byte[]? signature;
 
-    /// <param name="password">Senha em UTF-8. Quem chama limpa depois.</param>
+    /// <param name="password">Senha em UTF-8. É apagada depois de usada.</param>
     /// <param name="nonce">Só para testes. O normal é um valor sorteado.</param>
     /// <param name="user">O PostgreSQL ignora: o usuário já foi informado na abertura.</param>
     public Scram(byte[] password, string? nonce = null, string user = "")
@@ -67,6 +67,10 @@ internal sealed class Scram
         catch (FormatException)
         {
             throw new PgConnectionException(PgProblem.WrongProof, "O servidor enviou um desafio de login inválido.");
+        }
+        finally
+        {
+            Array.Clear(password, 0, password.Length);
         }
 
         var final = "c=biws,r=" + fullNonce;

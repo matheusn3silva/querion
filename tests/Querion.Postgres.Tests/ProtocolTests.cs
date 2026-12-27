@@ -19,10 +19,12 @@ public sealed class ProtocolTests
     [TestMethod]
     public void Login_SCRAM_igual_ao_da_norma()
     {
-        var scram = new Scram(Encoding.UTF8.GetBytes("pencil"), Nonce, "user");
+        var password = Encoding.UTF8.GetBytes("pencil");
+        var scram = new Scram(password, Nonce, "user");
         Assert.AreEqual("n,,n=user,r=" + Nonce, scram.FirstMessage);
         Assert.AreEqual(
             "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=", scram.Answer(Challenge));
+        CollectionAssert.AreEqual(new byte[6], password, "A senha continua na memória.");
         Assert.IsFalse(scram.IsVerified);
         scram.Verify("v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=");
         Assert.IsTrue(scram.IsVerified);
