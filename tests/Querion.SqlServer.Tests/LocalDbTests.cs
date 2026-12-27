@@ -158,8 +158,12 @@ public sealed class LocalDbTests
             "DECLARE @total int = (SELECT COUNT(*) FROM sys.databases)\r\n\r\nPRINT 'Conferindo os bancos...'\r\nPRINT CONCAT('Achei: ', @total, CHAR(10), 'Fim')",
             "Executar mesmo assim");
         await screen.CaptureAsync("18-print");
-        StringAssert.Matches(screen.Messages.Body, new Regex(@"^Conferindo os bancos\.\.\.\r\nAchei: \d+\r\nFim"));
-        Assert.IsTrue(screen.Messages.Visible);
+        var shown = screen.Messages.Visible ? screen.Messages.Body : "";
+
+        // Com a alteração pendente, a janela perguntaria antes de fechar, e o teste ficaria parado.
+        screen.Button("Desfazer").PerformClick();
+        await ScreenTest.WaitAsync(() => !screen.Tab.IsPending);
+        StringAssert.Matches(shown, new Regex(@"^Conferindo os bancos\.\.\.\r\nAchei: \d+\r\nFim"));
     });
 
     [TestMethod]
