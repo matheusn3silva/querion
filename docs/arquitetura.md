@@ -9,6 +9,7 @@
 | Interface | Windows Forms |
 | Driver SQL Server | `System.Data.SqlClient`, que faz parte do Windows |
 | Driver PostgreSQL | Próprio, sem dependência; ver "PostgreSQL" |
+| Driver Oracle | Próprio, sem dependência; ver "Oracle" |
 | Compilação e release | SDK 10 do .NET e GitHub Actions |
 | Testes | MSTest (MIT). Não entra no `.exe` |
 | Licença | MIT, código aberto |
@@ -45,16 +46,19 @@ querion/
 │   │   ├── Editing/           texto do editor, cursor e desfazer
 │   │   ├── Execution/         execução, cancelamento, transação, limite de linhas, CSV
 │   │   ├── Profiles/          conexões salvas
+│   │   ├── Drivers/           o que os drivers próprios têm em comum
 │   │   └── IDatabaseProvider.cs
 │   ├── Querion.UI/            só código, sem projeto: janelas, abas, editor, grade
 │   ├── Querion.SqlServer/     gera Querion-SqlServer.exe
-│   └── Querion.Postgres/      gera Querion-PostgreSQL.exe
-│       ├── Sql/               leitor e classificador do PostgreSQL
-│       └── Protocol/          driver: rede, login, mensagens e valores
+│   ├── Querion.Postgres/      gera Querion-PostgreSQL.exe
+│   │   ├── Sql/               leitor e classificador do PostgreSQL
+│   │   └── Protocol/          driver: rede, login, mensagens e valores
+│   └── Querion.Oracle/        gera Querion-Oracle.exe, com as mesmas pastas
 ├── tests/
 │   ├── Querion.Core.Tests/
 │   ├── Querion.SqlServer.Tests/   usa LocalDB, só em Windows
-│   └── Querion.Postgres.Tests/    usa um PostgreSQL de verdade
+│   ├── Querion.Postgres.Tests/    usa um PostgreSQL de verdade
+│   └── Querion.Oracle.Tests/      usa um Oracle de verdade
 ├── assets/                    ícone
 ├── scripts/                   verificação e medição do .exe
 ├── docs/
@@ -71,6 +75,8 @@ querion/
 **Testes em Windows:** `Querion.SqlServer.Tests` abre as telas de verdade e guarda capturas no GitHub Actions. O aviso de certificado é testado com um servidor falso, que confere se a senha foi enviada. Os testes com LocalDB são ignorados onde ele não existe, menos no GitHub, onde a falta dele é erro.
 
 **Testes com PostgreSQL:** `Querion.Postgres.Tests` usa o servidor indicado em `QUERION_POSTGRES` (`servidor:porta`) e `QUERION_POSTGRES_SENHA`, com o usuário `postgres`. No Windows, testa também as telas. O GitHub Actions roda as versões 9.6, 10, 12, 15 e 18 em Linux, e as que já vêm nas máquinas Windows. Use um servidor descartável: os testes criam e apagam tabelas, usuários e um banco.
+
+**Testes com Oracle:** `Querion.Oracle.Tests` usa `QUERION_ORACLE` (`servidor:porta/serviço`) e `QUERION_ORACLE_SENHA`, com o usuário `system`, em um servidor descartável. O fluxo "Oracle" roda separado do CI, porque cada servidor tem mais de 1 GB: quatro versões em Linux, e as telas em um Windows com o Oracle dentro do WSL.
 
 ## Decisões técnicas
 
@@ -199,19 +205,40 @@ O fluxo é o mesmo do SQL Server, mas as garantias são outras:
 
 **Não testado:** Windows Server 2016, outros antivírus, servidores na nuvem e PgBouncer.
 
-## Oracle: comparação para depois
+## Oracle
 
-Levantado em dezembro de 2026. Toda opção abaixo exige uma decisão do dono.
+### Por que um driver próprio
 
-| Opção | A favor | Contra |
-|---|---|---|
-| Driver oficial, linha 19 | Dispensa o cliente Oracle e funciona com .NET Framework 4.6.2 | A licença é da Oracle e não é de código aberto: contraria a regra do `CLAUDE.md` e impede a assinatura da SignPath |
-| Driver oficial, linha 23 | É a mais nova | O mesmo problema de licença, e exige .NET Framework 4.7.2, que não vem no Server 2016 |
-| `System.Data.OracleClient`, do Windows | Sem dependência | Está obsoleto e exige o cliente Oracle instalado, o que anula a ideia do Querion |
-| Driver próprio | Sem dependência | O protocolo não é documentado oficialmente. Trabalho grande e arriscado |
+| Opção | Por que não |
+|---|---|
+| Driver oficial, linha 19 | A licença é da Oracle e não é de código aberto: contraria a regra do `CLAUDE.md` e impede a assinatura da SignPath |
+| Driver oficial, linha 23 | O mesmo problema, e exige .NET Framework 4.7.2, que não vem no Server 2016 |
+| `System.Data.OracleClient`, do Windows | Está obsoleto e exige o cliente Oracle instalado |
 
-**Situação:** nada foi escolhido. O Oracle só anda se o dono aceitar uma exceção à regra de licença só para esse `.exe`, com outra forma de assinatura.
+O protocolo não é documentado, mas há dois drivers de código aberto que o implementam por inteiro: o python-oracledb, da própria Oracle, e o go-ora. O nosso foi escrito a partir da leitura deles, com os avisos em `LICENCAS-DE-TERCEIROS.md`. Nenhum código deles vai no `.exe`.
 
-**O que muda na confirmação:** como no PostgreSQL, um `SELECT` pode alterar dados e não há níveis de transação. Além disso, um comando de estrutura grava o que estiver pendente, então o bloqueio deles deixa de ser só cautela e passa a ser obrigatório.
+**O que aceitamos em troca:** uma versão futura do Oracle pode mudar algo que só um teste mostra. Por isso o GitHub Actions roda os testes em Oracle 11, 18, 21 e 23. O mínimo é o 11.2.
 
-Fontes: [Npgsql 8](https://www.npgsql.org/doc/release-notes/8.0.html), [Npgsql 9](https://www.npgsql.org/doc/release-notes/9.0.html), [pacote Npgsql](https://www.nuget.org/packages/Npgsql/8.0.9), [driver Oracle 19](https://www.nuget.org/packages/Oracle.ManagedDataAccess/19.33.0), [driver Oracle 23](https://www.nuget.org/packages/Oracle.ManagedDataAccess), [licença da Oracle](https://www.oracle.com/downloads/licenses/distribution-license.html).
+### Como a confirmação funciona
+
+O fluxo é o mesmo. O que muda por baixo:
+
+- **O driver nasce só para leitura.** Cada consulta roda em `SET TRANSACTION READ ONLY`, e o servidor recusa qualquer alteração.
+- **A despedida grava.** No Oracle, encerrar a sessão do jeito normal grava o que estiver pendente. O driver desfaz antes, e só se despede se o servidor confirmar. Se a conexão cair, o servidor desfaz.
+- **Comando de estrutura também grava** o que estiver pendente. O bloqueio dele aqui é obrigatório, e não só cautela.
+- **`COMMIT` dentro de procedure:** o programa pede ao servidor que recuse (`ALTER SESSION DISABLE COMMIT IN PROCEDURE`). Nos testes, isso barrou também transação autônoma e estrutura dentro de procedure.
+- **Bloco solto (`BEGIN ... END`):** o servidor não recusa. O programa bloqueia o `COMMIT` e a estrutura que consegue ler, mesmo dentro de `EXECUTE IMMEDIATE '...'`. Se o comando for montado em uma variável, só dá para avisar antes e perceber depois, pelo número da transação.
+- **Um comando por envio,** separado por ponto e vírgula. Um bloco só termina em uma linha com `/` ou no fim do script.
+- **`SELECT` de conferência:** fica entre um `SAVEPOINT` e um `ROLLBACK TO`, como no PostgreSQL.
+- **Esquema no lugar do banco:** uma conexão do Oracle não troca de banco. A faixa de confirmação mostra o esquema da tabela ou, se ela for de outro banco, o nome do link.
+
+### Conexão
+
+- Login por senha, com as provas do Oracle 11 e do 12 em diante. A senha nunca vai aberta, e o servidor também precisa provar que a conhece. `SYS` não entra.
+- **Ainda sem criptografia:** nem TCPS, nem a nativa da Oracle. Fora do próprio computador, a tela avisa antes de usar a senha, e continuar vale só para aquela sessão. Um servidor que exige criptografia é recusado, com explicação.
+- `ALTER SESSION` só aceita `CURRENT_SCHEMA` e as opções `NLS_*`. Um formato de data que se perde com a conexão impede o próximo script, como o `search_path` no PostgreSQL.
+- `CLOB` e `BLOB` chegam junto da linha, até 1 MB por valor. `BFILE`, objetos e cursores aparecem só com o nome do tipo. A saída do `DBMS_OUTPUT` não aparece.
+
+**Não testado:** RAC, servidores na nuvem, Oracle 12 e 19, e bancos que não usam UTF-8.
+
+Fontes: [Npgsql 8](https://www.npgsql.org/doc/release-notes/8.0.html), [Npgsql 9](https://www.npgsql.org/doc/release-notes/9.0.html), [pacote Npgsql](https://www.nuget.org/packages/Npgsql/8.0.9), [driver Oracle 19](https://www.nuget.org/packages/Oracle.ManagedDataAccess/19.33.0), [driver Oracle 23](https://www.nuget.org/packages/Oracle.ManagedDataAccess), [licença da Oracle](https://www.oracle.com/downloads/licenses/distribution-license.html), [python-oracledb](https://github.com/oracle/python-oracledb), [go-ora](https://github.com/sijms/go-ora).
