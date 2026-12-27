@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Querion">
+  <defs>
+    <linearGradient id="fundo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4C83C0"/>
+      <stop offset="1" stop-color="#2E5889"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#fundo)"/>
+  <circle cx="126" cy="124" r="70" fill="none" stroke="#FFFFFF" stroke-width="27"/>
+  <path d="M155 153L193 191" stroke="#FFFFFF" stroke-width="27" stroke-linecap="round"/>
+  <path d="M101 98L126 123L101 148" fill="none" stroke="#F6BD60" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
