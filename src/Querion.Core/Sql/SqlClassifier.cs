@@ -88,8 +88,11 @@ internal sealed class SqlClassifier
         "PROCEDURE REFERENCES REPLICATION RESTRICT RULE SCHEMA SECURITYAUDIT STATISTICS TABLE TRAN TRANSACTION TRIGGER " +
         "UNIQUE VIEW");
 
-    /// <summary>Começam um comando sem serem palavras reservadas. Soltas depois de um DECLARE, são suspeitas.</summary>
-    private static readonly HashSet<string> LooseStarts = Words("ADD DISABLE ENABLE GET MOVE RECEIVE SEND THROW");
+    /// <summary>
+    /// Fazem parte de comandos que não começam com palavra reservada, como END CONVERSATION. Soltas depois de um
+    /// DECLARE, são suspeitas.
+    /// </summary>
+    private static readonly HashSet<string> LooseStarts = Words("ADD CONVERSATION DISABLE ENABLE GET MOVE RECEIVE SEND THROW TRIGGER");
 
     private readonly string sql;
     private readonly List<SqlToken> tokens;

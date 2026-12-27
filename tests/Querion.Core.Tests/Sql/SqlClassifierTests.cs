@@ -103,6 +103,7 @@ public sealed class SqlClassifierTests
     [DataRow("DECLARE @x int = NEXT VALUE FOR Sequencia")]
     [DataRow("DECLARE @h uniqueidentifier RECEIVE * FROM Fila")]
     [DataRow("DECLARE @x int DISABLE TRIGGER g ON t")]
+    [DataRow("DECLARE @h uniqueidentifier END CONVERSATION @h")]
     [DataRow("DECLARE @x int = (1")]
     [DataRow("DECLARE @x varchar(10) = 'texto sem fim")]
     [DataRow("USE")]
