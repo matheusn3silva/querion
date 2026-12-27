@@ -81,7 +81,15 @@ Fluxo de confirmação:
 
 O tempo limite existe porque a transação aberta segura as linhas alteradas: o sistema do cliente pode ficar esperando por elas.
 
-Se o script do usuário já controla transação (`BEGIN TRAN`), o programa respeita e mostra "Transação aberta" enquanto ela existir.
+Script que já controla transação passa pelo mesmo fluxo:
+
+- O programa abre a transação dele **por fora**, antes do script. Assim, o `COMMIT` do script não grava de verdade: quem grava é o botão **Confirmar**.
+- `BEGIN TRAN` sem `COMMIT` deixa a transação aberta. O programa mostra "Transação aberta" enquanto ela existir, com **Desfazer** e **Confirmar**.
+- `COMMIT` sem um `BEGIN TRAN` antes dele no mesmo script é bloqueado, porque gravaria sem confirmação.
+- Alteração de dados depois de um `ROLLBACK` no mesmo script é bloqueada: o `ROLLBACK` encerra também a transação do programa, e o que vem depois seria gravado direto.
+- Se um lote separado por `GO` falhar, os seguintes não rodam, pelo mesmo motivo.
+
+Uma procedure com `COMMIT` próprio pode gravar antes da confirmação. O aviso de `EXEC` precisa dizer isso. Se a transação do programa não existir mais no fim da execução, mostre que os dados podem já ter sido gravados, em vez da faixa de confirmação.
 
 > Esse filtro evita **acidentes**. Ele não é barreira contra quem quer burlar: uma procedure pode apagar qualquer coisa. A proteção de verdade é a permissão do usuário no banco.
 

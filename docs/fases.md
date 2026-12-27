@@ -30,7 +30,7 @@ Leia o CLAUDE.md e a pasta docs. Execute a fase 1 de docs/fases.md. Não impleme
 
 **Pronto quando:** você consulta um banco de teste, cancela uma consulta longa sem travar e as metas foram medidas.
 
-**Em seguida:** publique `sqlserver-v0.1.0` como pré-lançamento e peça a assinatura gratuita, porque a aprovação pode demorar.
+**Em seguida:** publique `sqlserver-v0.1.0` como pré-lançamento e peça a assinatura gratuita, porque a aprovação pode demorar. Se for negada por falta de reputação, siga com o plano B de `docs/arquitetura.md`.
 
 ## Fase 2: Abas, várias conexões e visual
 
@@ -53,6 +53,7 @@ Leia o CLAUDE.md e a pasta docs. Execute a fase 3 de docs/fases.md. Escreva os t
 
 - `INSERT`, `UPDATE`, `DELETE` e `MERGE` com confirmar e desfazer
 - Aviso de `UPDATE` e `DELETE` sem `WHERE`, `EXEC` e bloqueio de estrutura
+- Scripts com `BEGIN TRAN`, `COMMIT`, `ROLLBACK` e `GO` sem furar a confirmação
 - Desfazer automático em 2 minutos, ao fechar a aba e ao cair a conexão
 
 **Pronto quando:** os testes em LocalDB provam que nada é gravado sem confirmação.
@@ -64,10 +65,10 @@ Leia o CLAUDE.md e a pasta docs. Execute a fase 4 de docs/fases.md. Faça uma re
 ```
 
 - Revisão de segurança e teste em Windows 10, 11, Server 2016, 2019 e 2022
-- Assinatura no fluxo de release
+- Assinatura no fluxo de release, por SignPath ou pelo plano B. Se nenhuma sair a tempo, o dono decide entre esperar e publicar sem assinatura
 - Release `sqlserver-v1.0.0`
 
-**Pronto quando:** o `.exe` assinado roda em um servidor sem SSMS e as propriedades do arquivo mostram o editor.
+**Pronto quando:** o `.exe` roda em um servidor sem SSMS e, se assinado, as propriedades do arquivo mostram o editor.
 
 ## Fase 5: Oracle e PostgreSQL
 
