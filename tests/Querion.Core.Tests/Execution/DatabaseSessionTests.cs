@@ -1,0 +1,166 @@
+using System;
+using System.Data.Common;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Querion.Core.Execution;
+
+namespace Querion.Core.Tests.Execution;
+
+[TestClass]
+public sealed class DatabaseSessionTests
+{
+    private readonly FakeDatabase database = new();
+
+    [TestMethod]
+    [DataRow("DELETE FROM Pedidos")]
+    [DataRow("SELECT 1\nGO\nDROP TABLE Pedidos")]
+    [DataRow("EXEC sp_who")]
+    [DataRow("DECLARE @x int")]
+    [DataRow("SELECT 'sem fim")]
+    public async Task Bloqueia_o_script_inteiro_quando_nao_e_so_consulta(string script)
+    {
+        using var session = await ConnectAsync();
+        var run = await RunAsync(session, script);
+        Assert.AreEqual(QueryOutcome.Blocked, run.Outcome);
+        Assert.IsEmpty(database.Sent);
+    }
+
+    [TestMethod]
+    public async Task O_bloqueio_diz_o_comando_e_a_linha_do_editor()
+    {
+        using var session = await ConnectAsync();
+        var run = session.Start("SELECT 1\r\nGO\r\nSELECT 2\r\nDELETE FROM Pedidos", firstLine: 10, rowLimit: 10);
+        await run.Completion;
+        StringAssert.EndsWith(run.Messages[0], "linha 13: DELETE");
+    }
+
+    [TestMethod]
+    public async Task Executa_os_lotes_em_ordem()
+    {
+        using var session = await ConnectAsync();
+        var run = await RunAsync(session, "SELECT 1\nGO 2\nSELECT 2");
+        Assert.AreEqual(QueryOutcome.Completed, run.Outcome);
+        CollectionAssert.AreEqual(new[] { "SELECT 1", "SELECT 1", "SELECT 2" }, database.Sent);
+        Assert.HasCount(3, run.Results);
+    }
+
+    [TestMethod]
+    public async Task Para_no_limite_de_linhas_cancela_no_servidor_e_segue_para_o_proximo_lote()
+    {
+        database.Execute = (_, _) => Task.FromResult(FakeDatabase.Table(50));
+        using var session = await ConnectAsync();
+        var run = await RunAsync(session, "SELECT 1\nGO\nSELECT 2", rowLimit: 10);
+        Assert.AreEqual(QueryOutcome.Completed, run.Outcome);
+        Assert.HasCount(2, run.Results);
+        Assert.AreEqual(10, run.Results[0].RowCount);
+        Assert.IsTrue(run.Results[0].IsPartial);
+        Assert.AreEqual(2, database.Cancels);
+    }
+
+    [TestMethod]
+    public async Task No_limite_exato_o_resultado_esta_completo()
+    {
+        database.Execute = (_, _) => Task.FromResult(FakeDatabase.Table(10));
+        using var session = await ConnectAsync();
+        var run = await RunAsync(session, "SELECT 1", rowLimit: 10);
+        Assert.AreEqual(10, run.Results[0].RowCount);
+        Assert.IsFalse(run.Results[0].IsPartial);
+        Assert.AreEqual(0, database.Cancels);
+    }
+
+    [TestMethod]
+    public async Task Para_quando_o_resultado_ocupa_memoria_demais()
+    {
+        var large = new string('x', 5 * 1024 * 1024);
+        database.Execute = (_, _) => Task.FromResult(FakeDatabase.Table(50, large));
+        using var session = await ConnectAsync();
+        var run = await RunAsync(session, "SELECT 1\nGO\nSELECT 2");
+        Assert.AreEqual(10, run.Results[0].RowCount);
+        Assert.HasCount(1, database.Sent);
+    }
+
+    [TestMethod]
+    public async Task Erro_em_um_lote_interrompe_os_seguintes()
+    {
+        database.Execute = (sql, _) => sql.Contains("2") ? throw new InvalidOperationException("original") : Task.FromResult(FakeDatabase.Table(1));
+        using var session = await ConnectAsync();
+        var run = await RunAsync(session, "SELECT 1\nGO\nSELECT 2\nGO\nSELECT 3");
+        Assert.AreEqual(QueryOutcome.Failed, run.Outcome);
+        Assert.HasCount(2, database.Sent);
+
+        // O lote começa na linha 2 (a do GO), e o erro de teste fica na linha 2 dele.
+        StringAssert.StartsWith(run.Messages[1], "Linha 3: Erro de teste");
+        StringAssert.EndsWith(run.Messages[1], "original");
+    }
+
+    [TestMethod]
+    public async Task Cancelar_mantem_a_conexao_quando_o_servidor_responde()
+    {
+        var sent = new TaskCompletionSource<bool>();
+        database.Execute = async (_, token) =>
+        {
+            sent.SetResult(true);
+            await Task.Delay(Timeout.Infinite, token);
+            return FakeDatabase.Table(0);
+        };
+        using var session = await ConnectAsync();
+        var run = session.Start("SELECT 1", 1, 10);
+        await sent.Task;
+        await session.StopAsync();
+        Assert.AreEqual(QueryOutcome.Cancelled, run.Outcome);
+        database.Execute = (_, _) => Task.FromResult(FakeDatabase.Table(1));
+        await RunAsync(session, "SELECT 1");
+        Assert.HasCount(1, database.Connections);
+    }
+
+    [TestMethod]
+    public async Task Cancelar_libera_a_tela_mesmo_sem_resposta_do_servidor()
+    {
+        var never = new TaskCompletionSource<DbDataReader>();
+        var sent = new TaskCompletionSource<bool>();
+        database.Execute = (_, _) =>
+        {
+            sent.SetResult(true);
+            return never.Task;
+        };
+        using var session = await ConnectAsync();
+        var run = session.Start("SELECT 1", 1, 10);
+        await sent.Task;
+
+        var clock = Stopwatch.StartNew();
+        await session.StopAsync();
+        Assert.IsLessThan(1500, clock.ElapsedMilliseconds);
+        Assert.AreEqual(QueryOutcome.Cancelled, run.Outcome);
+
+        // A próxima execução usa outra conexão, e a resposta atrasada não muda nada.
+        database.Execute = (_, _) => Task.FromResult(FakeDatabase.Table(3));
+        var second = await RunAsync(session, "SELECT 2");
+        never.SetResult(FakeDatabase.Table(1));
+        await run.Completion;
+        Assert.AreEqual(QueryOutcome.Completed, second.Outcome);
+        Assert.HasCount(2, database.Connections);
+        Assert.IsEmpty(run.Results);
+    }
+
+    [TestMethod]
+    public async Task NULL_e_diferente_de_texto_vazio()
+    {
+        using var session = await ConnectAsync();
+        database.Execute = (_, _) => Task.FromResult(FakeDatabase.Table(1, DBNull.Value));
+        Assert.IsNull((await RunAsync(session, "SELECT 1")).Results[0].GetValue(0, 0));
+        database.Execute = (_, _) => Task.FromResult(FakeDatabase.Table(1, ""));
+        Assert.AreEqual("", (await RunAsync(session, "SELECT 1")).Results[0].GetValue(0, 0));
+    }
+
+    private Task<DatabaseSession> ConnectAsync() =>
+        DatabaseSession.ConnectAsync(database, new ConnectionSettings("servidor-exemplo"), CancellationToken.None);
+
+    private static async Task<QueryRun> RunAsync(DatabaseSession session, string script, int rowLimit = 1000)
+    {
+        var run = session.Start(script, 1, rowLimit);
+        await run.Completion;
+        return run;
+    }
+}

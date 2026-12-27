@@ -26,7 +26,7 @@ O .NET Framework já vem no Windows 10 (desde 1607), no 11 e no Server 2016 ou m
 | C++ | Não medido | Bem leve, mas erro de memória vira falha de segurança e o desenvolvimento é mais lento |
 | Electron | Não medido | Carrega um navegador inteiro |
 
-**O que aceitamos em troca:** o .NET Framework recebe correções de segurança, mas não novidades. O driver interno não garante o modo `Encrypt=Strict` do SQL Server 2022; confirme na fase 1 e, se um cliente exigir, avalie `Microsoft.Data.SqlClient`.
+**O que aceitamos em troca:** o .NET Framework recebe correções de segurança, mas não novidades. O driver do Windows não tem o modo `Encrypt=Strict` do SQL Server 2022 (confirmado na fase 1). Se um cliente exigir, avalie `Microsoft.Data.SqlClient`.
 
 **Por que alvo 4.6.2 se o suporte dela termina em 12/01/2027:** o alvo é a versão mínima, não a que roda. As versões 4.x se substituem no lugar, então em um Windows 11 o programa roda sobre a 4.8.1. O fim de suporte atinge o Server 2016 como um todo, na mesma data.
 
@@ -51,7 +51,7 @@ querion/
 ├── tests/
 │   ├── Querion.Core.Tests/
 │   └── Querion.SqlServer.Tests/   usa LocalDB, só em Windows
-├── scripts/                   verificação do .exe
+├── scripts/                   verificação e medição do .exe
 ├── docs/
 │   └── releases/              texto de cada versão
 └── .github/workflows/
@@ -63,11 +63,17 @@ querion/
 
 **Testes de lógica em Linux:** `Querion.Core.Tests` inclui os mesmos fontes e compila também para .NET moderno. O que depende do Windows (DPAPI) fica atrás de interface.
 
+**Testes em Windows:** `Querion.SqlServer.Tests` abre as telas de verdade e guarda capturas no GitHub Actions. O aviso de certificado é testado com um servidor falso, que confere se a senha foi enviada. Os testes com LocalDB são ignorados onde ele não existe, menos no GitHub, onde a falta dele é erro.
+
 ## Decisões técnicas
 
 - **Um leitor de SQL, três usos.** Um único analisador léxico próprio entende comentários, textos e identificadores entre colchetes. Ele alimenta o colorido do editor, a separação por `GO` e o classificador de comandos. Não use expressão regular para achar `WHERE`: `-- WHERE` em comentário enganaria a proteção.
+- **Como o classificador decide:** palavras como `DELETE` são reservadas, então, fora de colchetes, texto e comentário, só podem ser comando. O que ele não reconhece, ou o que o servidor poderia ler de outra forma, vira "não reconhecido".
 - **Casos obrigatórios do classificador:** comentário antes do comando, comentário aninhado, `WHERE` dentro de texto ou subconsulta, `WITH ... DELETE`, `SELECT ... INTO`, vários comandos no mesmo lote, `EXEC('...')`.
-- **Conexão:** `Pooling=false`, para que fechar a aba encerre a sessão no servidor. Defina `Application Name=Querion`, para o DBA identificar. Use `SqlCredential` para a senha.
+- **Conexão:** `Pooling=false`, para que fechar a aba encerre a sessão no servidor. Defina `Application Name=Querion`, para o DBA identificar. Use `SqlCredential` para a senha. `Encrypt=true` sempre, com uma exceção: o LocalDB, que roda dentro do próprio computador e não aceita criptografia. "Conectar mesmo assim" vale só para a sessão, não fica salvo.
+- **Cancelamento:** se o servidor não confirmar em 0,8 s, o programa abandona a conexão para liberar a tela, e a próxima execução abre outra.
+- **Limites de memória:** cada valor para em 1 MB (`SET TEXTSIZE`), com aviso, e cada execução para em 100 MB ou 100 resultados.
+- **Limite de linhas:** ao atingir o limite, a leitura é cancelada, e isso interrompe também o resto do lote. **Na fase 3, isso não pode acontecer em lote com alteração de dados:** leia até o fim, sem guardar as linhas.
 - **Leitura:** `SqlDataReader` assíncrono, com `DataGridView` em modo virtual e buffer duplo. Nunca use `DataTable.Load` no resultado inteiro.
 - **Escrita:** `SET XACT_ABORT ON` dentro da transação do programa.
 - **Editor:** decidir no início da fase 2 entre um editor próprio e o `FastColoredTextBox`. Ele é C# puro, mas a licença é LGPLv3, mais exigente que a MIT, são cerca de 700 KB de código-fonte e a SignPath pede que a equipe mantenha todo o código que assina. Evite `ScintillaNET`: ele precisa de DLL nativa. O `RichTextBox` comum estraga o desfazer quando colore o texto.
