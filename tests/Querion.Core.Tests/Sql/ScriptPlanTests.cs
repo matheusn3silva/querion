@@ -11,6 +11,8 @@ public sealed class ScriptPlanTests
     [TestMethod]
     [DataRow("SELECT 1")]
     [DataRow("SELECT 1\nGO 3\nSELECT 2")]
+    [DataRow("DECLARE @d date = '20260101'\nSELECT * FROM Pedidos WHERE Data > @d")]
+    [DataRow("USE Vendas\nGO\nSET NOCOUNT ON\nSELECT * FROM Pedidos")]
     public void Consulta_executa_direto(string script)
     {
         var plan = ScriptPlan.Create(script, 1);
@@ -22,6 +24,8 @@ public sealed class ScriptPlanTests
     [TestMethod]
     [DataRow("SELECT * INTO #x FROM Pedidos\nGO\nSELECT * FROM #x")]
     [DataRow("CREATE TABLE #x (a int) INSERT #x VALUES (1) DROP TABLE #x")]
+    [DataRow("DECLARE @t TABLE (a int) INSERT @t SELECT Id FROM Pedidos SELECT * FROM @t")]
+    [DataRow("SELECT * FROM Pedidos USE Financeiro")]
     public void Tabela_temporaria_executa_direto(string script)
     {
         var plan = ScriptPlan.Create(script, 1);
@@ -42,6 +46,7 @@ public sealed class ScriptPlanTests
     [DataRow("SAVE TRAN p DELETE Pedidos WHERE Id = 1 ROLLBACK TRAN p DELETE Pedidos WHERE Id = 2")]
     [DataRow("BEGIN TRAN DELETE Pedidos WHERE Id = 1 COMMIT\nGO 5")]
     [DataRow("BEGIN TRAN BEGIN TRAN\nGO 2\nCOMMIT\nGO 4")]
+    [DataRow("USE Vendas\nGO\nSET NOCOUNT ON\nDECLARE @id int = 1\nUPDATE Pedidos SET a = 1 WHERE Id = @id")]
     public void Alteracao_previsivel_pede_so_a_confirmacao(string script)
     {
         var plan = ScriptPlan.Create(script, 1);
@@ -141,7 +146,7 @@ public sealed class ScriptPlanTests
 
     [TestMethod]
     [DataRow("EXEC dbo.Processar", "EXEC")]
-    [DataRow("SELECT 1\nDECLARE @x int = 1", "DECLARE")]
+    [DataRow("SELECT 1\nSET ROWCOUNT 10", "SET")]
     [DataRow("UPDATE Pedidos SET a = 1 WHERE Id = 1 EXEC x", "EXEC")]
     [DataRow("SELECT * FROM OPENQUERY(Outro, 'x')", "OPENQUERY")]
     [DataRow("SELECT 'sem fim", "'sem fim")]
@@ -162,6 +167,33 @@ public sealed class ScriptPlanTests
     [DataRow("INSERT #x VALUES (1) DELETE Clientes WHERE Id = 2", "Clientes")]
     public void Diz_a_tabela_quando_e_uma_so(string script, string? table) =>
         Assert.AreEqual(table, ScriptPlan.Create(script, 1).Table);
+
+    /// <summary>A tela mostra este texto antes de gravar. Citar o banco errado levaria a confirmar no lugar errado.</summary>
+    [TestMethod]
+    [DataRow("DELETE Pedidos WHERE Id = 1", "Vendas")]
+    [DataRow("USE Financeiro DELETE Contas WHERE Id = 1", "Financeiro")]
+    [DataRow("USE Financeiro\nGO 2\nDELETE Contas WHERE Id = 1", "Financeiro")]
+    [DataRow("DELETE Pedidos WHERE Id = 1 USE Financeiro", "Vendas")]
+    [DataRow("DELETE Pedidos WHERE Id = 1 USE Financeiro DELETE Contas WHERE Id = 1", "Vendas e Financeiro")]
+    [DataRow("DELETE a WHERE Id = 1 USE B DELETE a WHERE Id = 1 USE C EXEC x USE b DELETE a WHERE Id = 1", "Vendas, B e C")]
+    [DataRow("DELETE Financeiro.dbo.Contas WHERE Id = 1", "Financeiro")]
+    [DataRow("DELETE [Financeiro 2]..Contas WHERE Id = 1", "Financeiro 2")]
+    [DataRow("DELETE Filial.Financeiro.dbo.Contas WHERE Id = 1", "Filial.Financeiro")]
+    [DataRow("DELETE dbo.Pedidos WHERE Id = 1", "Vendas")]
+    [DataRow("UPDATE c SET a = 1 FROM Financeiro.dbo.Contas c WHERE Id = 1", "Financeiro")]
+    [DataRow("IF 1 = 0 USE Financeiro", "Financeiro ou outro que o script escolher")]
+    [DataRow("IF @@SERVERNAME = 'x' USE Financeiro DELETE Contas WHERE Id = 1", "Financeiro ou outro que o script escolher")]
+    [DataRow("DELETE Contas WHERE Id = 1 USE Financeiro\nGO 2", "Vendas ou outro que o script escolher")]
+    public void Diz_em_qual_banco_altera(string script, string place) =>
+        Assert.AreEqual(place, ScriptPlan.Create(script, 1).DescribeDatabases("Vendas"));
+
+    [TestMethod]
+    [DataRow("SET NOCOUNT ON", "SET NOCOUNT OFF")]
+    [DataRow("set nocount/* on */on -- once on\nSELECT * FROM a JOIN b ON a.Id = b.Id", "set nocount/* on */OFF -- once on\nSELECT * FROM a JOIN b ON a.Id = b.Id")]
+    [DataRow("SET NOCOUNT ON SELECT 1 SET NOCOUNT OFF SELECT 'SET NOCOUNT ON' SET NOCOUNT ON", "SET NOCOUNT OFF SELECT 1 SET NOCOUNT OFF SELECT 'SET NOCOUNT ON' SET NOCOUNT OFF")]
+    [DataRow("SET NOCOUNT ON;WITH x AS (SELECT 1 a FROM b JOIN c ON b.i = c.i) DELETE x WHERE a = 1", "SET NOCOUNT OFF;WITH x AS (SELECT 1 a FROM b JOIN c ON b.i = c.i) DELETE x WHERE a = 1")]
+    public void SET_NOCOUNT_nao_esconde_as_linhas(string script, string sent) =>
+        Assert.AreEqual(sent, ScriptPlan.Create(script, 1).Batches.Single().Text);
 
     [TestMethod]
     [DataRow("")]
