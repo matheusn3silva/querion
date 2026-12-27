@@ -20,7 +20,7 @@ public sealed class ConnectionTests
         using var server = new FakeSqlServer();
         var error = await FailToConnectAsync(CreateSettings(server.Address));
         Assert.AreEqual(DatabaseErrorKind.UntrustedCertificate, error.Kind, error.Original);
-        Assert.AreEqual("Não foi possível confirmar a identidade deste servidor", error.Message);
+        Assert.AreEqual("Não foi possível confirmar a identidade deste servidor", error.Title);
         Assert.AreEqual(0, server.Logins);
     }
 
@@ -90,7 +90,7 @@ public sealed class ConnectionTests
         }
         catch (Exception error)
         {
-            return provider.Describe(error);
+            return provider.Describe(error, null);
         }
 
         throw new AssertFailedException("A conexão deveria falhar.");

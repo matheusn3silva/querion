@@ -33,7 +33,8 @@ public sealed class DatabaseSessionTests
         using var session = await ConnectAsync();
         var run = session.Start("SELECT 1\r\nGO\r\nSELECT 2\r\nDELETE FROM Pedidos", firstLine: 10, rowLimit: 10);
         await run.Completion;
-        StringAssert.EndsWith(run.Messages[0], "linha 13: DELETE");
+        Assert.AreEqual(13, run.Problem!.Line);
+        StringAssert.StartsWith(run.Problem.Title, "DELETE");
     }
 
     [TestMethod]
@@ -91,8 +92,49 @@ public sealed class DatabaseSessionTests
         Assert.HasCount(2, database.Sent);
 
         // O lote começa na linha 2 (a do GO), e o erro de teste fica na linha 2 dele.
-        StringAssert.StartsWith(run.Messages[1], "Linha 3: Erro de teste");
-        StringAssert.EndsWith(run.Messages[1], "original");
+        Assert.AreEqual(3, run.Problem!.Line);
+        Assert.AreEqual("Erro de teste", run.Problem.Title);
+        Assert.AreEqual("original", run.Problem.Original);
+    }
+
+    [TestMethod]
+    public async Task A_copia_da_sessao_so_conecta_quando_executa()
+    {
+        using var session = await ConnectAsync();
+        using var copy = session.Clone();
+        Assert.AreEqual("Vendas", copy.Database);
+        Assert.HasCount(1, database.Connections);
+        await RunAsync(copy, "SELECT 1");
+        await RunAsync(session, "SELECT 1");
+        Assert.HasCount(2, database.Connections);
+    }
+
+    [TestMethod]
+    public async Task Fecha_a_conexao_parada_e_reconecta_sozinha()
+    {
+        using var session = await ConnectAsync();
+        await RunAsync(session, "SELECT 1");
+        session.CloseIfIdle(TimeSpan.FromMinutes(10));
+        await RunAsync(session, "SELECT 1");
+        Assert.HasCount(1, database.Connections);
+
+        session.CloseIfIdle(TimeSpan.Zero);
+        await RunAsync(session, "SELECT 1");
+        Assert.HasCount(2, database.Connections);
+    }
+
+    [TestMethod]
+    public async Task Nao_fecha_por_inatividade_durante_uma_consulta()
+    {
+        var answer = new TaskCompletionSource<DbDataReader>();
+        database.Execute = (_, _) => answer.Task;
+        using var session = await ConnectAsync();
+        var run = session.Start("SELECT 1", 1, 10);
+        session.CloseIfIdle(TimeSpan.Zero);
+        answer.SetResult(FakeDatabase.Table(1));
+        await run.Completion;
+        Assert.AreEqual(QueryOutcome.Completed, run.Outcome);
+        Assert.AreEqual(System.Data.ConnectionState.Open, database.Connections[0].State);
     }
 
     [TestMethod]

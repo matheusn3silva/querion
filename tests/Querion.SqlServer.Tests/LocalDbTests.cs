@@ -9,7 +9,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
 using Querion.Core;
 using Querion.Core.Execution;
-using Querion.UI;
 
 namespace Querion.SqlServer.Tests;
 
@@ -76,7 +75,7 @@ public sealed class LocalDbTests
                    CAST(NULL AS int),
                    ''
             """);
-        Assert.AreEqual(QueryOutcome.Completed, run.Outcome, string.Join("\n", run.Messages));
+        Assert.AreEqual(QueryOutcome.Completed, run.Outcome, run.Problem?.Original);
         var result = run.Results[0];
         Assert.AreEqual("12345678901234567890123456789012345678", result.GetValue(0, 0));
         Assert.IsInstanceOfType<byte[]>(result.GetValue(0, 1));
@@ -116,7 +115,7 @@ public sealed class LocalDbTests
         var clock = Stopwatch.StartNew();
         var run = await RunAsync(session, "SELECT a.name FROM sys.all_columns a CROSS JOIN sys.all_columns b\nGO\nSELECT 'depois'");
         Assert.IsLessThan(5000, clock.ElapsedMilliseconds);
-        Assert.AreEqual(QueryOutcome.Completed, run.Outcome, string.Join("\n", run.Messages));
+        Assert.AreEqual(QueryOutcome.Completed, run.Outcome, run.Problem?.Original);
         Assert.AreEqual(1000, run.Results[0].RowCount);
         Assert.IsTrue(run.Results[0].IsPartial);
         Assert.AreEqual("depois", run.Results[1].GetValue(0, 0));
@@ -140,9 +139,24 @@ public sealed class LocalDbTests
         var run = session.Start("SELECT 1\r\nGO\r\nSELECT 1\r\n\r\nSELECT * FROM TabelaQueNaoExiste", 1, 1000);
         await run.Completion;
         Assert.AreEqual(QueryOutcome.Failed, run.Outcome);
-        var message = run.Messages.Last();
-        StringAssert.StartsWith(message, "Linha 5: A tabela não existe");
-        StringAssert.Contains(message, "'TabelaQueNaoExiste'");
+        var problem = run.Problem!;
+        Assert.AreEqual(5, problem.Line);
+        StringAssert.Contains(problem.Title, "“TabelaQueNaoExiste”");
+        StringAssert.Contains(problem.Original!, "'TabelaQueNaoExiste'");
+    }
+
+    [TestMethod]
+    public async Task Cada_aba_tem_a_sua_conexao_e_a_parada_volta_sozinha()
+    {
+        using var first = await ConnectAsync();
+        using var second = first.Clone();
+        var firstId = await ReadScalarAsync(first, "SELECT @@SPID");
+        Assert.AreNotEqual(firstId, await ReadScalarAsync(second, "SELECT @@SPID"));
+
+        first.CloseIfIdle(TimeSpan.FromMinutes(10));
+        Assert.AreEqual(firstId, await ReadScalarAsync(first, "SELECT @@SPID"));
+        first.CloseIfIdle(TimeSpan.Zero);
+        Assert.IsNotNull(await ReadScalarAsync(first, "SELECT @@SPID"));
     }
 
     [TestMethod]
@@ -160,11 +174,11 @@ public sealed class LocalDbTests
     {
         await screen.ConnectAsync(Server);
         await screen.ExecuteAsync("SELECT name, database_id, create_date, collation_name, source_database_id FROM sys.databases");
-        await screen.CaptureAsync("7-localdb");
-        Assert.IsGreaterThan(0, screen.Find<ResultGrid>("Resultado").RowCount);
+        await screen.CaptureAsync("12-localdb");
+        Assert.IsGreaterThan(0, screen.Grid.RowCount);
 
-        screen.Find<SqlEditor>("Comando SQL").Text = Endless;
-        screen.Item("▶ Executar").PerformClick();
+        screen.Editor.Text = Endless;
+        screen.Button("Executar").PerformClick();
 
         // Se a tela travar, o intervalo entre dois passos deste laço cresce.
         var longest = TimeSpan.Zero;
@@ -177,8 +191,8 @@ public sealed class LocalDbTests
         }
 
         clock.Restart();
-        screen.Item("■ Parar").PerformClick();
-        await ScreenTest.WaitAsync(() => screen.Item("▶ Executar").Enabled, seconds: 5);
+        screen.Button("Parar").PerformClick();
+        await ScreenTest.WaitAsync(() => screen.Button("Executar").Enabled, seconds: 5);
         Console.WriteLine($"Maior pausa da tela: {longest.TotalMilliseconds:N0} ms. Parar: {clock.ElapsedMilliseconds} ms");
         Assert.IsLessThan(500, longest.TotalMilliseconds);
         Assert.IsLessThan(1000, clock.ElapsedMilliseconds);

@@ -2,6 +2,7 @@ using System;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using Querion.Core;
+using Querion.Core.Profiles;
 
 namespace Querion.UI;
 
@@ -30,7 +31,8 @@ internal static class Startup
             "Querion",
             MessageBoxButtons.OK,
             MessageBoxIcon.Error);
-        Application.Run(new MainForm(productName, createProvider()));
+        Application.Run(new MainForm(
+            productName, createProvider(), new ConnectionStore(ConnectionStore.DefaultPath), new DpapiPasswordProtector()));
     }
 
     private static int? ReadInstalledRelease()

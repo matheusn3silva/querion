@@ -43,7 +43,7 @@ internal sealed class SqlServerProvider : IDatabaseProvider
     public Task ChangeDatabaseAsync(DbConnection connection, string database, CancellationToken token) =>
         ExecuteAsync(connection, $"USE [{database.Replace("]", "]]")}]", token);
 
-    public DatabaseError Describe(Exception error) => SqlServerErrors.Describe(error);
+    public DatabaseError Describe(Exception error, string? database) => SqlServerErrors.Describe(error, database);
 
     internal static SqlConnection CreateConnection(ConnectionSettings settings, string? database)
     {

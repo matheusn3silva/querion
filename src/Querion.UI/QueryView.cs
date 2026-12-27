@@ -2,115 +2,122 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Querion.Core.Execution;
-using Querion.Core.Sql;
 
 namespace Querion.UI;
 
 /// <summary>Editor, resultado e mensagens de uma conexão.</summary>
-internal sealed class QueryView : UserControl
+internal sealed class QueryView : Panel
 {
+    private const int ResultPage = 0;
+    private const int MessagePage = 1;
+
     private static readonly int[] RowLimits = [100, 1_000, 10_000, 100_000];
 
     private readonly DatabaseSession session;
-    private readonly SqlEditor editor = new() { AccessibleName = "Comando SQL", Dock = DockStyle.Fill };
+    private readonly FlatButton execute = new("▶  Executar", ButtonKind.Primary) { AccessibleName = "Executar", TabStop = false };
+    private readonly FlatButton stop = new("■  Parar", ButtonKind.Danger) { AccessibleName = "Parar", TabStop = false };
+    private readonly ComboBox databases = CreateChoice("Banco", 170);
+    private readonly ComboBox limits = CreateChoice("Limite de linhas", 88);
+    private readonly CodeEditor editor = new() { AccessibleName = "Comando SQL", Dock = DockStyle.Fill };
+    private readonly ProgressLine progress = new() { Dock = DockStyle.Top };
+    private readonly SwitchBar pages = new("Resultado", "Mensagens");
+    private readonly FlatButton export = new("Exportar CSV") { Height = Dpi.Px(26), TabStop = false };
+    private readonly Panel information = new() { BackColor = Theme.Information, Dock = DockStyle.Top, Height = Dpi.Px(43), Visible = false };
+    private readonly Label resultLabel = new() { AutoSize = true, ForeColor = Theme.MutedText, Text = "Mostrar" };
+    private readonly ComboBox resultChoice = CreateChoice("Resultado mostrado", 150);
+    private readonly Label informationText = new() { AutoSize = true };
     private readonly ResultGrid grid = new() { AccessibleName = "Resultado", Dock = DockStyle.Fill };
-    private readonly TextBox messages = new()
-    {
-        AccessibleName = "Mensagens",
-        BackColor = Theme.Surface,
-        BorderStyle = BorderStyle.None,
-        Dock = DockStyle.Fill,
-        Multiline = true,
-        ReadOnly = true,
-        ScrollBars = ScrollBars.Vertical,
-    };
-
-    private readonly TabControl output = new() { Dock = DockStyle.Fill };
-    private readonly TabPage resultPage = new("Resultado") { BackColor = Theme.Surface };
-    private readonly TabPage messagePage = new("Mensagens") { BackColor = Theme.Surface };
-    private readonly ToolStripButton execute = new("▶ Executar") { ToolTipText = "Executar a seleção ou tudo (F5)" };
-    private readonly ToolStripButton stop = new("■ Parar") { ToolTipText = "Cancelar a execução (Esc)" };
-    private readonly ToolStripComboBox databases = CreateChoice("Banco", 180);
-    private readonly ToolStripComboBox limits = CreateChoice("Limite de linhas", 80);
-    private readonly ToolStripButton disconnect = new("Trocar conexão") { Alignment = ToolStripItemAlignment.Right };
-    private readonly ToolStrip resultBar = CreateBar();
-    private readonly ToolStripComboBox resultChoice = CreateChoice("Resultado mostrado", 160);
-    private readonly ToolStripLabel notice = new();
-    private readonly ToolStripStatusLabel connectionStatus = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly ToolStripStatusLabel runStatus = new();
+    private readonly MessageView messages = new() { Dock = DockStyle.Fill, Visible = false };
+    private readonly Footer footer = new();
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 100 };
-    private readonly Font editorFont = Theme.CreateEditorFont();
 
     private QueryRun? run;
-    private int shownMessages;
     private bool isChangingDatabase;
 
-    public QueryView(DatabaseSession session)
+    public QueryView(OpenedConnection connection)
     {
-        this.session = session;
+        session = connection.Session;
         SuspendLayout();
-        AutoScaleDimensions = new SizeF(96F, 96F);
-        AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Theme.Background;
+        Dock = DockStyle.Fill;
+        Font = Theme.Fonts.Interface;
+        ForeColor = Theme.Text;
+        footer.BackColor = Theme.Of(connection.Color);
 
-        editor.Font = editorFont;
-        messages.Font = editorFont;
         FillDatabases();
         foreach (var limit in RowLimits) limits.Items.Add(limit.ToString("N0", CultureInfo.CurrentCulture));
         limits.SelectedIndex = 1;
 
         execute.Click += (_, _) => Execute();
         stop.Click += async (_, _) => await StopAsync();
-        disconnect.Click += (_, _) => DisconnectRequested?.Invoke();
         databases.SelectedIndexChanged += async (_, _) => await ChangeDatabaseAsync();
         resultChoice.SelectedIndexChanged += (_, _) => RenderResult();
+        pages.SelectedChanged += ShowPage;
+        export.Click += async (_, _) => await ExportAsync();
+        grid.ExportRequested += async () => await ExportAsync();
+        messages.LineRequested += editor.GoToLine;
         refresh.Tick += (_, _) => RenderRun();
 
-        var bar = CreateBar();
-        bar.Items.AddRange([
-            execute, stop, new ToolStripSeparator(), new ToolStripLabel("Banco:"), databases,
-            new ToolStripLabel("Limite de linhas:"), limits, disconnect]);
-        resultBar.Items.AddRange([resultChoice, notice]);
-        resultBar.Visible = false;
-        resultPage.Controls.Add(grid);
-        resultPage.Controls.Add(resultBar);
-        messagePage.Controls.Add(messages);
-        output.TabPages.AddRange([resultPage, messagePage]);
+        information.Controls.Add(resultLabel);
+        information.Controls.Add(resultChoice);
+        information.Controls.Add(informationText);
+        pages.Controls.Add(export);
+        pages.Resize += (_, _) => export.Location = new Point(pages.Width - export.Width - Dpi.Px(12), Dpi.Px(4));
 
+        // O tamanho vem primeiro: o controle recusa mínimos que não cabem no tamanho atual.
         var split = new SplitContainer
         {
-            BackColor = Theme.Border,
-            Dock = DockStyle.Fill,
+            BackColor = Theme.FieldBorder,
+            FixedPanel = FixedPanel.Panel1,
             Orientation = Orientation.Horizontal,
-            Size = new Size(960, 540),
-            SplitterDistance = 220,
+            Size = new Size(Dpi.Px(1000), Dpi.Px(560)),
+            TabStop = false,
         };
-        split.Panel1.BackColor = Theme.Surface;
-        split.Panel2.BackColor = Theme.Background;
-        split.Panel1.Padding = new Padding(8, 6, 0, 0);
+        split.SplitterWidth = Dpi.Px(3);
+        split.SplitterDistance = Dpi.Px(176);
+        split.Panel1MinSize = Dpi.Px(60);
+        split.Panel2MinSize = Dpi.Px(120);
+        split.Dock = DockStyle.Fill;
         split.Panel1.Controls.Add(editor);
-        split.Panel2.Controls.Add(output);
+        split.Panel2.BackColor = Theme.Background;
 
-        var status = new StatusStrip { BackColor = Theme.Background, SizingGrip = false };
-        status.Items.AddRange([connectionStatus, runStatus]);
-
+        // Quem usa Dock é posicionado do último para o primeiro.
+        split.Panel2.Controls.AddRange([grid, messages, information, pages, progress]);
         Controls.Add(split);
-        Controls.Add(bar);
-        Controls.Add(status);
+        Controls.Add(CreateToolbar());
+        Controls.Add(footer);
+
+        if (connection.Warning is { } warning)
+        {
+            messages.Render("A conexão não foi salva", "Você pode usar o programa normalmente.", warning);
+            pages.Selected = MessagePage;
+        }
+
         UpdateState();
         ResumeLayout(true);
     }
 
-    public event Action? DisconnectRequested;
+    public string EditorText
+    {
+        get => editor.Text;
+        set => editor.Text = value;
+    }
 
-    /// <summary>Vai até a tela mostrar o fim da execução, e não só até a execução terminar.</summary>
     private bool IsRunning => refresh.Enabled;
 
     public void FocusEditor() => editor.Focus();
+
+    /// <summary>Outra sessão com a mesma conexão, para uma aba nova.</summary>
+    public DatabaseSession CloneSession() => session.Clone();
+
+    public void CloseIfIdle(TimeSpan limit) => session.CloseIfIdle(limit);
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
@@ -123,9 +130,6 @@ internal sealed class QueryView : UserControl
             case Keys.Escape when IsRunning:
                 _ = StopAsync();
                 return true;
-            case Keys.Control | Keys.A when editor.Focused:
-                editor.SelectAll();
-                return true;
             default:
                 return base.ProcessCmdKey(ref msg, keyData);
         }
@@ -137,45 +141,63 @@ internal sealed class QueryView : UserControl
         {
             refresh.Dispose();
             session.Dispose();
-            editorFont.Dispose();
         }
 
         base.Dispose(disposing);
     }
 
-    private static ToolStrip CreateBar() => new()
-    {
-        BackColor = Theme.Background,
-        GripStyle = ToolStripGripStyle.Hidden,
-        Padding = new Padding(6, 3, 6, 3),
-        RenderMode = ToolStripRenderMode.System,
-    };
-
-    private static ToolStripComboBox CreateChoice(string name, int width) => new()
+    private static ComboBox CreateChoice(string name, int width) => new()
     {
         AccessibleName = name,
-        AutoSize = false,
         DropDownStyle = ComboBoxStyle.DropDownList,
-        Width = width,
+        Font = Theme.Fonts.Interface,
+        TabStop = false,
+        Width = Dpi.Px(width),
     };
+
+    private Panel CreateToolbar()
+    {
+        var bar = new Panel { Dock = DockStyle.Top, Font = Theme.Fonts.Interface, Height = Dpi.Px(46) };
+        var separator = new Label { BackColor = Theme.FieldBorder, Size = new Size(1, Dpi.Px(20)) };
+        var databaseLabel = new Label { AutoSize = true, ForeColor = Theme.MutedText, Text = "Banco" };
+        var limitLabel = new Label { AutoSize = true, ForeColor = Theme.MutedText, Text = "Limite de linhas" };
+        bar.Controls.AddRange([execute, stop, separator, databaseLabel, databases, limitLabel, limits]);
+
+        var x = Dpi.Px(12);
+        Place(execute, 8);
+        Place(stop, 16);
+        Place(separator, 12);
+        Place(databaseLabel, 4);
+        Place(databases, 20);
+        Place(limitLabel, 4);
+        Place(limits, 0);
+        return bar;
+
+        void Place(Control control, int gap)
+        {
+            var width = control is Label { AutoSize: true } ? control.PreferredSize.Width : control.Width;
+            var height = control is Label { AutoSize: true } ? control.PreferredSize.Height : control.Height;
+            control.Location = new Point(x, ((bar.Height - height) / 2) + (control is Label { AutoSize: true } ? Dpi.Px(1) : 0));
+            x += width + Dpi.Px(gap);
+        }
+    }
 
     private void Execute()
     {
         if (IsRunning || isChangingDatabase) return;
 
-        var hasSelection = editor.SelectionLength > 0;
-        var script = hasSelection ? editor.SelectedText : editor.Text;
-        var firstLine = hasSelection ? BatchSplitter.LineAt(editor.Text, editor.SelectionStart) : 1;
-
-        shownMessages = 0;
-        messages.Clear();
+        var script = editor.HasSelection ? editor.SelectedText : editor.Text;
+        var firstLine = editor.HasSelection ? editor.SelectionFirstLine : 1;
+        editor.ErrorLine = null;
         resultChoice.Items.Clear();
-        resultBar.Visible = false;
+        information.Visible = false;
         grid.Render(null);
-        output.SelectedTab = resultPage;
+        messages.Render("", "", "");
+        pages.Selected = ResultPage;
 
         run = session.Start(script, firstLine, RowLimits[limits.SelectedIndex]);
         refresh.Start();
+        progress.IsActive = true;
         UpdateState();
     }
 
@@ -183,7 +205,7 @@ internal sealed class QueryView : UserControl
     {
         stop.Enabled = false;
         await session.StopAsync();
-        RenderRun();
+        if (!IsDisposed) RenderRun();
     }
 
     /// <summary>Mostra o que chegou até agora. Roda a cada 100 ms durante a execução.</summary>
@@ -196,20 +218,47 @@ internal sealed class QueryView : UserControl
         if (outcome != QueryOutcome.Running) refresh.Stop();
 
         var results = run.Results;
-        for (var i = resultChoice.Items.Count; i < results.Count; i++) resultChoice.Items.Add($"Resultado {i + 1}");
+        for (var i = resultChoice.Items.Count; i < results.Count; i++) resultChoice.Items.Add("");
         if (resultChoice.SelectedIndex < 0 && results.Count > 0) resultChoice.SelectedIndex = 0;
         RenderResult();
-        RenderMessages(run.Messages);
 
         if (outcome == QueryOutcome.Running)
         {
-            runStatus.Text = $"Executando… {FormatElapsed(run.Elapsed)}";
+            progress.Step();
+            footer.Status = $"Executando… {FormatRows(results.Sum(r => r.RowCount))} · {FormatElapsed(run.Elapsed)}";
             return;
         }
 
-        var problem = outcome is QueryOutcome.Failed or QueryOutcome.Blocked;
-        if (problem || results.Count == 0) output.SelectedTab = messagePage;
+        progress.IsActive = false;
+        RenderOutcome(outcome, results.Count);
         UpdateState();
+    }
+
+    private void RenderOutcome(QueryOutcome outcome, int resultCount)
+    {
+        var log = string.Join(Environment.NewLine, run!.Messages);
+        var elapsed = FormatElapsed(run.Elapsed);
+        if (run.Problem is { } problem)
+        {
+            var before = log.Length > 0 ? log + Environment.NewLine + Environment.NewLine : "";
+            messages.Render(
+                problem.Title,
+                problem.Advice,
+                before + problem.Original,
+                isProblem: true,
+                problem.Line,
+                problem.Original is null ? "" : "Mensagem original do SQL Server");
+            editor.ErrorLine = problem.Line;
+            pages.Selected = MessagePage;
+            footer.Status = outcome == QueryOutcome.Blocked ? "Não executado" : $"Falhou · {elapsed}";
+            return;
+        }
+
+        var isCancelled = outcome == QueryOutcome.Cancelled;
+        messages.Render(isCancelled ? "Consulta cancelada" : "Consulta concluída", isCancelled ? "As linhas que já tinham chegado continuam na grade." : "", log);
+        if (resultCount == 0) pages.Selected = MessagePage;
+        if (isCancelled) footer.Status = $"Cancelada · {elapsed}";
+        else if (resultCount == 0) footer.Status = elapsed;
     }
 
     private void RenderResult()
@@ -218,21 +267,77 @@ internal sealed class QueryView : UserControl
 
         var results = run.Results;
         var result = results[resultChoice.SelectedIndex];
+        for (var i = 0; i < results.Count; i++)
+        {
+            var text = $"Resultado {i + 1} de {results.Count}";
+            if (!Equals(resultChoice.Items[i], text)) resultChoice.Items[i] = text;
+        }
+
         grid.Render(result);
-        resultChoice.Visible = results.Count > 1;
-        notice.Text = result.IsPartial
-            ? string.Format(CultureInfo.CurrentCulture, "Mostrando as primeiras {0:N0} linhas", result.RowCount)
-            : "";
-        resultBar.Visible = results.Count > 1 || result.IsPartial;
-        if (!IsRunning) runStatus.Text = $"{FormatRows(result.RowCount)} · {FormatElapsed(run.Elapsed)}";
+        RenderInformation(result, results.Count);
+        export.Enabled = !IsRunning && result.RowCount > 0;
+        if (!IsRunning) footer.Status = $"{FormatRows(result.RowCount)} · {FormatElapsed(run.Elapsed)}";
     }
 
-    private void RenderMessages(IReadOnlyList<string> all)
+    private void RenderInformation(ResultSet result, int resultCount)
     {
-        for (; shownMessages < all.Count; shownMessages++)
+        var parts = new List<string>();
+        if (result.IsPartial) parts.Add(string.Format(CultureInfo.CurrentCulture, "Mostrando as primeiras {0:N0} linhas. Há mais no servidor.", result.RowCount));
+        if (result.HasCutValue) parts.Add("Valores com mais de 1 MB foram cortados.");
+
+        informationText.Text = string.Join(" ", parts);
+        resultLabel.Visible = resultChoice.Visible = resultCount > 1;
+        information.Visible = resultCount > 1 || parts.Count > 0;
+        var textTop = (information.Height - informationText.PreferredHeight) / 2;
+        resultLabel.Location = new Point(Dpi.Px(12), textTop);
+        resultChoice.Location = new Point(resultLabel.Right + Dpi.Px(4), (information.Height - resultChoice.Height) / 2);
+        informationText.Location = new Point(resultCount > 1 ? resultChoice.Right + Dpi.Px(12) : Dpi.Px(12), textTop);
+    }
+
+    private void ShowPage()
+    {
+        var showsMessages = pages.Selected == MessagePage;
+        messages.Visible = showsMessages;
+        grid.Visible = !showsMessages;
+        information.Visible = !showsMessages && resultChoice.Items.Count > 0 && (informationText.Text.Length > 0 || resultChoice.Items.Count > 1);
+        export.Visible = !showsMessages;
+    }
+
+    private async Task ExportAsync()
+    {
+        if (IsRunning || grid.Result is not { } result) return;
+
+        using var dialog = new SaveFileDialog
         {
-            messages.AppendText(all[shownMessages] + Environment.NewLine);
+            DefaultExt = "csv",
+            FileName = $"consulta-{DateTime.Now:yyyy-MM-dd-HHmm}.csv",
+            Filter = "Planilha CSV (*.csv)|*.csv",
+        };
+        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+
+        export.Enabled = false;
+        var path = dialog.FileName;
+        var culture = CultureInfo.CurrentCulture;
+        try
+        {
+            await Task.Run(() =>
+            {
+                // Números e datas saem no formato do Windows do usuário, que é o que o Excel dele espera.
+                CultureInfo.CurrentCulture = culture;
+                using var output = new StreamWriter(path, append: false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+                ResultExport.WriteCsv(output, result, culture.TextInfo.ListSeparator);
+            });
+            if (IsDisposed) return;
+            footer.Status = $"{FormatRows(result.RowCount)} em {Path.GetFileName(path)}";
         }
+        catch (Exception reason) when (reason is IOException or UnauthorizedAccessException)
+        {
+            if (IsDisposed) return;
+            messages.Render("Não foi possível gravar o arquivo", "Confira se ele não está aberto em outro programa e se você pode gravar nessa pasta.", reason.Message, isProblem: true);
+            pages.Selected = MessagePage;
+        }
+
+        export.Enabled = true;
     }
 
     private async Task ChangeDatabaseAsync()
@@ -246,17 +351,19 @@ internal sealed class QueryView : UserControl
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await session.ChangeDatabaseAsync(name, timeout.Token);
         }
-        catch (Exception error)
+        catch (Exception reason)
         {
-            var described = session.Describe(error);
-            messages.Text = $"{described.Message}{Environment.NewLine}{Environment.NewLine}{described.Original}";
-            output.SelectedTab = messagePage;
+            if (IsDisposed) return;
+            var described = session.Describe(reason);
+            messages.Render(described.Title, described.Advice, described.Original, isProblem: true, captionText: "Mensagem original do SQL Server");
+            pages.Selected = MessagePage;
         }
 
         if (IsDisposed) return;
         FillDatabases();
         isChangingDatabase = false;
         UpdateState();
+        editor.Focus();
     }
 
     private void FillDatabases()
@@ -275,9 +382,8 @@ internal sealed class QueryView : UserControl
         var idle = !IsRunning && !isChangingDatabase;
         execute.Enabled = databases.Enabled = limits.Enabled = idle;
         stop.Enabled = IsRunning;
-        var user = session.Settings.User ?? $@"{Environment.UserDomainName}\{Environment.UserName}";
-        connectionStatus.Text = $"{session.Settings.Server} · {user} · {session.Database}";
-        if (run is not null && !IsRunning && run.Results.Count == 0) runStatus.Text = FormatElapsed(run.Elapsed);
+        export.Enabled = idle && grid.Result?.RowCount > 0;
+        footer.Text = $"{session.Settings.Server} · {session.Settings.User ?? $@"{Environment.UserDomainName}\{Environment.UserName}"} · {session.Database}";
     }
 
     private static string FormatRows(int rows) =>

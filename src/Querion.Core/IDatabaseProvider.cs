@@ -17,5 +17,6 @@ internal interface IDatabaseProvider
 
     Task ChangeDatabaseAsync(DbConnection connection, string database, CancellationToken token);
 
-    DatabaseError Describe(Exception error);
+    /// <param name="database">Banco em uso, para citar na explicação.</param>
+    DatabaseError Describe(Exception error, string? database);
 }
