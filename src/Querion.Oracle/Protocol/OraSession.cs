@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -86,7 +87,9 @@ internal sealed class OraSession : IDisposable
     private readonly Action<string> onMessage;
     private readonly List<int> cursorsToClose = [];
     private Socket socket;
+    private NetworkStream network;
     private OraStream stream;
+    private bool usesTls;
     private volatile bool isOpen = true;
     private bool isBusy;
     private bool isInterrupted;
@@ -108,10 +111,14 @@ internal sealed class OraSession : IDisposable
         this.options = options;
         this.onMessage = onMessage;
         socket = null!;
+        network = null!;
         stream = null!;
     }
 
     public bool IsOpen => isOpen;
+
+    /// <summary>Quem está na rede não consegue ler a conversa.</summary>
+    public bool IsEncrypted => usesTls || stream.Cipher is { Encrypts: true };
 
     /// <summary>Há uma alteração não gravada nem desfeita.</summary>
     public bool HasTransaction { get; private set; }
@@ -126,8 +133,8 @@ internal sealed class OraSession : IDisposable
         {
             using var registration = token.Register(session.Abort);
             session.Connect(token);
-            session.Negotiate();
             session.RequireSafeNetwork();
+            session.Negotiate();
             session.LogIn();
             token.ThrowIfCancellationRequested();
             return session;
@@ -352,10 +359,13 @@ internal sealed class OraSession : IDisposable
 
     private void Connect(CancellationToken token)
     {
+        const byte startTlsAgain = 0x08;
+
         var descriptor = options.Describe();
         string host = options.Host;
         var port = options.Port;
         byte flags = 0;
+        usesTls = options.UsesTls;
         for (var redirects = 0; redirects <= MaximumRedirects; redirects++)
         {
             OpenSocket(host, port, token);
@@ -363,6 +373,8 @@ internal sealed class OraSession : IDisposable
             stream.ReadPacket();
             while (stream.Packet == OraPacket.Resend)
             {
+                // O ouvinte passou a conexão para outro processo, que não conhece a chave do primeiro.
+                if (usesTls && (stream.PacketFlags & startTlsAgain) != 0) OpenStream(host);
                 SendConnect(descriptor, flags);
                 stream.ReadPacket();
             }
@@ -385,6 +397,7 @@ internal sealed class OraSession : IDisposable
                     if (!newHost.Success || !newPort.Success) throw OraConnectionException.NotOracle();
                     host = newHost.Groups[1].Value;
                     port = int.Parse(newPort.Groups[1].Value, CultureInfo.InvariantCulture);
+                    usesTls = Regex.IsMatch(address, @"\(\s*PROTOCOL\s*=\s*tcps\s*\)", RegexOptions.IgnoreCase);
                     if (separator >= 0)
                     {
                         descriptor = target.Substring(separator + 1);
@@ -414,26 +427,55 @@ internal sealed class OraSession : IDisposable
             {
                 socket.Connect(new IPEndPoint(address, port));
                 Network.KeepAlive(socket);
-                stream = new OraStream(new NetworkStream(socket, ownsSocket: true));
-                return;
             }
             catch (SocketException failed)
             {
                 error ??= failed;
                 socket.Dispose();
+                continue;
             }
+
+            network = new NetworkStream(socket, ownsSocket: true);
+            OpenStream(host);
+            return;
         }
 
         throw error ?? new SocketException((int)SocketError.HostNotFound);
     }
 
+    /// <summary>Começa a conversa, pela criptografia do Windows se o endereço pedir.</summary>
+    private void OpenStream(string host)
+    {
+        if (!usesTls)
+        {
+            stream = new OraStream(network);
+            return;
+        }
+
+        try
+        {
+            stream = new OraStream(Tls.OpenAsync(network, host, options.TrustsAnyCertificate || IsLocal).GetAwaiter().GetResult());
+        }
+        catch (UntrustedCertificateException error)
+        {
+            throw new OraConnectionException(OraProblem.UntrustedCertificate, error.Message);
+        }
+        catch (IOException error) when (isOpen)
+        {
+            // O servidor desligou no meio da combinação, em vez de dizer o motivo.
+            throw new AuthenticationException(error.Message, error);
+        }
+    }
+
+    /// <summary>O servidor está neste computador, então nada passa pela rede.</summary>
+    private bool IsLocal => Network.IsLocal(((IPEndPoint)socket.RemoteEndPoint!).Address);
+
     /// <summary>
-    /// O driver ainda não tem criptografia. Fora deste computador, só continua se o usuário aceitar. A senha nunca vai
-    /// aberta, e nesta hora ela ainda não foi usada.
+    /// Sem criptografia, só continua se o usuário aceitar. A senha nunca vai aberta, e nesta hora ela ainda não foi usada.
     /// </summary>
     private void RequireSafeNetwork()
     {
-        if (options.AllowsUnencrypted || Network.IsLocal(((IPEndPoint)socket.RemoteEndPoint!).Address)) return;
+        if (IsEncrypted || options.AllowsUnencrypted || IsLocal) return;
         throw new OraConnectionException(OraProblem.Unencrypted, "A conexão com este servidor não é criptografada.");
     }
 
@@ -443,13 +485,16 @@ internal sealed class OraSession : IDisposable
         const int oldestVersion = 300;
         const int dataOffset = 74;
         const int maximumInside = 230;
-        const byte withoutNativeEncryption = 0x04;
+        const byte wantsNativeEncryption = 0x01;
+        const byte onlyTls = 0x80 | 0x04;
 
+        // Com o certificado, a criptografia da Oracle por cima não acrescentaria nada.
+        var security = usesTls ? onlyTls : wantsNativeEncryption;
         var data = OraStream.Encoding.GetBytes(descriptor);
         stream.WriteInt16(newestVersion).WriteInt16(oldestVersion).WriteInt16(1)
             .WriteInt16(OraCapabilities.PacketSize).WriteInt16(OraCapabilities.PacketSize).WriteInt16(0x4F98)
             .WriteInt16(0).WriteInt16(1).WriteInt16(data.Length).WriteInt16(dataOffset).WriteInt32(0)
-            .WriteByte(withoutNativeEncryption).WriteByte(withoutNativeEncryption).WriteRaw(new byte[24])
+            .WriteByte(security).WriteByte(security).WriteRaw(new byte[24])
             .WriteInt32(OraCapabilities.PacketSize).WriteInt32(OraCapabilities.PacketSize).WriteInt32(0).WriteInt32(0);
 
         // Um pedido grande vai em outro pacote.
@@ -461,26 +506,35 @@ internal sealed class OraSession : IDisposable
     private void ReadAccept()
     {
         const int longHeaders = 315;
-        const byte needsNativeEncryption = 0x10;
+        const byte hasNegotiation = 0x01;
+        const byte refusesNegotiation = 0x04;
+        const byte needsNegotiation = 0x10;
+        const byte cannotNegotiate = 0x08;
 
         var protocol = stream.ReadInt16();
         stream.Skip(2);
         long size = stream.ReadInt16();
         stream.Skip(8);
-        if ((stream.ReadByte() & needsNativeEncryption) != 0)
+        var security = stream.ReadByte();
+        var other = stream.ReadByte();
+        if (usesTls && (security & needsNegotiation) != 0)
         {
-            throw new OraConnectionException(OraProblem.RequiresNativeEncryption, "O servidor exige a criptografia nativa da Oracle (SQLNET.ENCRYPTION_SERVER).");
+            throw new OraConnectionException(OraProblem.IncompatibleEncryption, "O servidor exige a criptografia nativa da Oracle além do TCPS.");
         }
 
         if (protocol >= longHeaders)
         {
-            stream.Skip(9);
+            stream.Skip(8);
             size = stream.ReadInt32();
             stream.HasLongHeaders = true;
         }
 
         if (size is < 512 or > 2 * 1024 * 1024) throw OraConnectionException.NotOracle();
         stream.PacketSize = (int)size;
+        if (!usesTls && (security & hasNegotiation) != 0 && (security & refusesNegotiation) == 0 && (other & cannotNegotiate) == 0)
+        {
+            stream.Cipher = OraNegotiation.Run(stream);
+        }
     }
 
     private static OraConnectionException Refused(string answer)
@@ -488,8 +542,8 @@ internal sealed class OraSession : IDisposable
         var match = Regex.Match(answer, @"\(ERR\s*=\s*(\d+)\)", RegexOptions.IgnoreCase);
         var number = match.Success && int.TryParse(match.Groups[1].Value, out var parsed) ? parsed : 0;
         var message = number > 0 ? "ORA-" + number.ToString("00000", CultureInfo.InvariantCulture) : answer.Trim();
-        return number is 12660 or 12650
-            ? new OraConnectionException(OraProblem.RequiresNativeEncryption, message, number)
+        return number is 12660 or 12650 or 12268 or 12269
+            ? new OraConnectionException(OraProblem.IncompatibleEncryption, message, number)
             : new OraConnectionException(OraProblem.Refused, message, number);
     }
 

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 using Querion.Core;
 using Querion.Oracle.Protocol;
@@ -22,6 +23,10 @@ internal static class OracleErrors
         SocketException { SocketErrorCode: SocketError.ConnectionRefused } => new(
             "O servidor não aceitou a conexão", "Confira a porta e se o ouvinte (listener) do Oracle está ligado.", error.Message),
         SocketException => new("Não foi possível chegar ao servidor", "Confira o nome, a porta e a rede.", error.Message),
+        AuthenticationException => new(
+            "Não foi possível criar uma conexão segura",
+            "O servidor pode exigir um certificado (wallet) em cada computador ou só aceitar uma criptografia antiga. Fale com o responsável pelo banco.",
+            error.Message),
         IOException or ObjectDisposedException => new("A conexão com o servidor caiu", "Execute de novo para reconectar.", error.Message),
         _ => new("Não foi possível concluir a operação", "Tente de novo.", error.Message),
     };
@@ -37,9 +42,15 @@ internal static class OracleErrors
                 + "confia nesta rede.",
             "",
             kind: DatabaseErrorKind.Unencrypted),
-        OraProblem.RequiresNativeEncryption => new(
-            "Este servidor exige uma criptografia que o Querion ainda não tem",
-            "É a criptografia nativa da Oracle. Por enquanto, use outra ferramenta para este servidor.",
+        OraProblem.UntrustedCertificate => new(
+            "Não foi possível confirmar a identidade deste servidor",
+            "Isso é comum em servidores internos, que usam um certificado próprio. Mas também pode ser outro computador se "
+                + "passando por ele. Continue só se você confia nesta rede.",
+            error.Message,
+            kind: DatabaseErrorKind.UntrustedCertificate),
+        OraProblem.IncompatibleEncryption => new(
+            "Este servidor exige uma criptografia que o Querion não tem",
+            "O Querion usa AES, com SHA-1 ou mais novo. Peça ao responsável para aceitar isso no sqlnet.ora do servidor.",
             error.Message),
         OraProblem.UnsupportedLogin => new(
             "A senha deste usuário está em um formato antigo", "Peça ao responsável para definir a senha de novo. Isso atualiza o formato.", error.Message),
@@ -53,7 +64,7 @@ internal static class OracleErrors
         OraProblem.InvalidService => new(
             "O servidor ou o serviço tem um caractere que não é aceito", "Confira se não veio um espaço, parêntese ou aspas ao colar.", ""),
         OraProblem.Refused => DescribeRefusal(error),
-        _ => new("A resposta não parece ser de um Oracle", "Confira o servidor e a porta. A porta mais comum é a 1521.", error.Message),
+        _ => new("A resposta não parece ser de um Oracle", "Confira o servidor e a porta. A porta mais comum é a 1521. Se o servidor usa TCPS, escreva tcps:// antes do nome.", error.Message),
     };
 
     /// <summary>Quem responde aqui é o ouvinte, antes do banco.</summary>

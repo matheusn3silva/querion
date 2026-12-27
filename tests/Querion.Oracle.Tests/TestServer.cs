@@ -48,9 +48,8 @@ internal static class TestServer
     /// <summary>Começa a registrar a conversa de um teste.</summary>
     public static void StartRelay()
     {
-        var server = Address.Substring(0, Address.IndexOf('/'));
-        var colon = server.LastIndexOf(':');
-        relay = new Relay(server.Substring(0, colon), int.Parse(server.Substring(colon + 1), CultureInfo.InvariantCulture));
+        OraOptions.ParseServer(Address, out var host, out var port, out _);
+        relay = new Relay(host, port);
     }
 
     /// <summary>Encerra o registro. Se o teste falhou, mostra os últimos pacotes.</summary>
@@ -64,7 +63,8 @@ internal static class TestServer
 
     public static ConnectionSettings Settings(string? user = null, string? password = null, string? service = null)
     {
-        var address = relay is null ? Address : $"127.0.0.1:{relay.Port}/{Address.Substring(Address.IndexOf('/') + 1)}";
+        var usesTls = OraOptions.ParseServer(Address, out _, out _, out var ownService);
+        var address = relay is null ? Address : $"{(usesTls ? "tcps://" : "")}127.0.0.1:{relay.Port}/{ownService}";
         return new ConnectionSettings(address, service, user ?? User, ToSecureString(password ?? Password));
     }
 

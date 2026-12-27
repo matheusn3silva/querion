@@ -1,8 +1,6 @@
 using System;
-using System.Linq;
 using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Querion.Core.Drivers;
 using Querion.Tests.Screens;
 
 namespace Querion.Oracle.Tests.Screens;
@@ -19,43 +17,6 @@ public sealed class OracleScreenTests
 
     [TestInitialize]
     public void Exige_o_servidor() => TestServer.Require();
-
-    [TestCleanup]
-    public void Volta_ao_normal() => Network.TrustsThisComputer = true;
-
-    [TestMethod]
-    public void Conexao_sem_servico_e_sem_criptografia()
-    {
-        Network.TrustsThisComputer = false;
-        var separator = TestServer.Address.IndexOf('/');
-        foreach (var zoom in Zooms)
-        {
-            ScreenTest.Run(new OracleProvider(), async screen =>
-            {
-                await screen.CaptureAsync(Name("ora-1-conexao", zoom));
-                Assert.IsFalse(screen.Has<RadioButton>(), "Só existe um tipo de login.");
-                screen.Find<TextBox>("Servidor").Text = TestServer.Address.Substring(0, separator);
-                screen.Find<TextBox>("Usuário").Text = "usuario-exemplo";
-                screen.Find<TextBox>("Senha").Text = "senha-de-teste";
-                screen.Button("Conectar").PerformClick();
-                await ScreenTest.WaitAsync(() => screen.Button("Conectar").Visible);
-                await screen.CaptureAsync(Name("ora-2-sem-servico", zoom));
-                Assert.IsFalse(screen.Find<TextBox>("Mensagem original").Visible, "O aviso é do programa, e não do Oracle.");
-                Assert.IsFalse(screen.HasQuery);
-
-                screen.Find<TextBox>("Serviço").Text = TestServer.Address.Substring(separator + 1);
-                screen.Button("Conectar").PerformClick();
-                await ScreenTest.WaitAsync(() => screen.Notice.Visible);
-                await screen.CaptureAsync(Name("ora-3-sem-criptografia", zoom));
-                Assert.AreSame<object>(screen.Tab.Connection!.EnterButton, screen.Focused);
-                Assert.AreSame<object>(screen.Tab.Connection.EnterButton, screen.Tab.Connection.EscapeButton);
-
-                screen.Tab.Connection.EnterButton!.PerformClick();
-                Assert.IsFalse(screen.Notice.Visible);
-                Assert.IsFalse(screen.HasQuery);
-            }, zoom);
-        }
-    }
 
     [TestMethod]
     public void Consulta_altera_confere_e_grava()

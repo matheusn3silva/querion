@@ -46,8 +46,8 @@ internal enum OraProblem
     /// <summary>A conexão não tem criptografia.</summary>
     Unencrypted,
 
-    /// <summary>O servidor só aceita a criptografia própria da Oracle, que o programa não tem.</summary>
-    RequiresNativeEncryption,
+    /// <summary>O servidor exige um tipo de criptografia que o programa não tem.</summary>
+    IncompatibleEncryption,
 
     /// <summary>O servidor pede um tipo de login que o programa não tem.</summary>
     UnsupportedLogin,

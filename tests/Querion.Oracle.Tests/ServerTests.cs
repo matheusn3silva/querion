@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -251,13 +252,37 @@ public sealed class ServerTests : OracleTest
     public async Task Servico_desconhecido_e_explicado() =>
         Assert.AreEqual("O servidor não conhece esse serviço", await FailToConnectAsync(TestServer.Settings(service: "nao_existe")));
 
+    /// <summary>
+    /// Quem confirma a criptografia é o servidor. QUERION_ORACLE_REDE diz como ele foi configurado: vazio é como o Oracle
+    /// vem de fábrica.
+    /// </summary>
     [TestMethod]
-    public async Task Fora_deste_computador_avisa_que_nao_ha_criptografia()
+    public async Task O_servidor_confirma_a_criptografia()
     {
+        const string protection = "SELECT LISTAGG(network_service_banner, '; ') WITHIN GROUP (ORDER BY network_service_banner) FROM v$session_connect_info "
+            + "WHERE sid = SYS_CONTEXT('USERENV', 'SID')";
+
         Network.TrustsThisComputer = false;
-        Assert.AreEqual("Esta conexão não usa criptografia", await FailToConnectAsync(TestServer.Settings()));
-        using var session = await TestServer.ConnectAsync(TestServer.Settings().AllowingUnencrypted());
-        Assert.AreEqual("1", await TestServer.ReadAsync(session, "SELECT 1 FROM dual"));
+        var mode = Environment.GetEnvironmentVariable("QUERION_ORACLE_REDE") ?? "";
+        var settings = TestServer.Settings();
+        if (mode == "recusada")
+        {
+            Assert.AreEqual("Esta conexão não usa criptografia", await FailToConnectAsync(settings));
+            settings = settings.AllowingUnencrypted();
+        }
+        else if (mode == "tcps")
+        {
+            Assert.AreEqual("Não foi possível confirmar a identidade deste servidor", await FailToConnectAsync(settings));
+            settings = settings.TrustingAnyCertificate();
+        }
+
+        using var session = await TestServer.ConnectAsync(settings);
+        var services = await TestServer.ReadAsync(session, protection) ?? "";
+        var network = await TestServer.ReadAsync(session, "SELECT SYS_CONTEXT('USERENV', 'NETWORK_PROTOCOL') FROM dual");
+        TestContext.WriteLine($"{network}: {services}");
+        Assert.AreEqual(mode == "tcps" ? "tcps" : "tcp", network);
+        Assert.AreEqual(mode is "" or "exigida", services.Contains("AES256 Encryption"), services);
+        Assert.AreEqual(mode is "" or "exigida", Regex.IsMatch(services, "SHA(1|256) Crypto-checksumming"), services);
     }
 
     [TestMethod]
