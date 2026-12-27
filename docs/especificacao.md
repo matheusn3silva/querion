@@ -1,0 +1,100 @@
+# Especificação: Querion para SQL Server, versão 1.0
+
+## Para que serve
+
+Você está no servidor de um cliente sem SSMS e precisa consultar ou corrigir um dado agora. Copia um `.exe`, abre, conecta e resolve.
+
+**Fora da versão 1.0:** árvore de bancos e tabelas, criação ou alteração de tabelas, backup, plano de execução, edição direto na grade, autocompletar, tema escuro.
+
+## Tela
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ ● Cliente A · sa │ ● Cliente A · sa (2) │ ● Cliente B · leitura │+│
+├──────────────────────────────────────────────────────────────────┤
+│ ▶ Executar  ■ Parar    Banco: [Vendas ▾]                         │
+├──────────────────────────────────────────────────────────────────┤
+│ 1  SELECT TOP 50 *                                               │
+│ 2  FROM Pedidos                                                  │
+│ 3  WHERE Status = 'ABERTO'                                       │
+├──────────────────────────────────────────────────────────────────┤
+│ Resultado │ Mensagens                                            │
+│ Id    │ Cliente      │ Status │ Valor                            │
+│ 1041  │ Exemplo Ltda │ ABERTO │ 350,00                           │
+├──────────────────────────────────────────────────────────────────┤
+│ servidor-exemplo · sa · Vendas          50 linhas · 0,12 s       │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+- Fonte da interface: Segoe UI. Editor: Cascadia Mono quando o Windows tiver (vem no 11); senão, Consolas. Nenhuma fonte é embutida.
+- Tema claro e suave: fundo `#F7F8FA`, superfície `#FFFFFF`, texto `#2B2F36`, borda `#E3E6EB`, destaque `#3B6EA8`, perigo `#B4483F`.
+- Poucos botões. Tudo o que é frequente tem atalho.
+
+| Atalho | Ação |
+|---|---|
+| F5 ou Ctrl+Enter | Executa a seleção; sem seleção, executa tudo |
+| Esc | Cancela a execução |
+| Ctrl+T | Nova aba com a mesma conexão |
+| Ctrl+Shift+T | Nova aba com outra conexão |
+| Ctrl+W | Fecha a aba |
+| Ctrl+Tab | Próxima aba |
+
+## Conexão
+
+- Campos: servidor, banco (opcional), autenticação (Windows ou SQL), usuário e senha.
+- **Salvar a conexão** guarda servidor, usuário e cor. **Salvar a senha** é uma opção separada, desmarcada por padrão.
+- A conexão usa criptografia e valida o certificado. Muitos servidores internos usam certificado próprio e vão falhar nessa validação. Nesse caso, mostre: "Não foi possível confirmar a identidade deste servidor", com **Cancelar** (padrão) e **Conectar mesmo assim**. Nunca aceite em silêncio.
+- Erros em português claro, com o texto original do SQL Server disponível logo abaixo.
+
+## Abas e vários usuários
+
+- Cada aba tem a **própria conexão**. Transação ou tabela temporária de uma aba não aparece em outra.
+- É possível ter abas com o mesmo usuário ou com usuários e servidores diferentes ao mesmo tempo.
+- Cada conexão salva tem uma cor, exibida na aba e na barra inferior, para não confundir cliente A com cliente B.
+- A conexão só abre quando a aba executa algo. Depois de 10 minutos parada e sem transação, ela fecha; reabre sozinha no próximo comando.
+- Fechar aba com transação aberta exige escolher entre confirmar e desfazer.
+
+## Consultas
+
+- Mostra as primeiras linhas assim que chegam, sem esperar o fim.
+- Para em 1.000 linhas por padrão e avisa: "Mostrando as primeiras 1.000 linhas". O limite pode mudar por aba. Ao parar, cancela a leitura no servidor.
+- Aceita vários resultados e scripts com `GO`.
+- `NULL` aparece diferente de texto vazio.
+- Copia células com ou sem cabeçalho e exporta para CSV em UTF-8.
+
+## Alterações de dados
+
+| Tipo de comando | Comportamento |
+|---|---|
+| `SELECT` | Executa direto |
+| `INSERT`, `UPDATE`, `DELETE`, `MERGE` | Executa dentro de transação e pede confirmação |
+| `UPDATE` ou `DELETE` sem `WHERE` | Aviso forte **antes** de executar; depois, o fluxo normal |
+| `EXEC` de procedure | Avisa que não dá para prever o efeito; depois, o fluxo normal |
+| `DROP`, `TRUNCATE`, `ALTER`, `CREATE`, `GRANT` e semelhantes | Bloqueado na versão 1.0, exceto em tabela temporária (`#nome`) |
+| Não reconhecido | Tratado como `EXEC` |
+
+Fluxo de confirmação:
+
+1. O programa abre a transação e executa.
+2. Mostra uma faixa: "**12 linhas** serão alteradas em **Vendas** (Cliente A)", com **Desfazer** (padrão) e **Confirmar**.
+3. A faixa tem contagem de 2 minutos. No fim do tempo, desfaz sozinha.
+
+O tempo limite existe porque a transação aberta segura as linhas alteradas: o sistema do cliente pode ficar esperando por elas.
+
+Se o script do usuário já controla transação (`BEGIN TRAN`), o programa respeita e mostra "Transação aberta" enquanto ela existir.
+
+> Esse filtro evita **acidentes**. Ele não é barreira contra quem quer burlar: uma procedure pode apagar qualquer coisa. A proteção de verdade é a permissão do usuário no banco.
+
+## Critérios de aceite
+
+| Item | Meta |
+|---|---|
+| Tamanho do `.exe` | Até 1 MB |
+| Abrir a janela (segunda abertura, PC comum) | Até 1 segundo |
+| Memória parado, uma aba | Até 60 MB |
+| Cancelar consulta longa | Tela livre em até 1 segundo |
+| 5 abas com 3 usuários diferentes | Sem mistura de conexão |
+| Rodar sem administrador | Sim |
+| Arquivos deixados no computador | Só as conexões que o usuário mandou salvar |
+
+As metas de tempo e memória são ponto de partida. Meça na fase 1 e ajuste com o dono se alguma não for realista.

@@ -1,0 +1,104 @@
+# Arquitetura e decisões
+
+## Resumo
+
+| Item | Escolha |
+|---|---|
+| Linguagem | C# |
+| Plataforma | .NET Framework, alvo 4.6.2 |
+| Interface | Windows Forms |
+| Driver SQL Server | `System.Data.SqlClient`, que faz parte do Windows |
+| Compilação e release | GitHub Actions |
+| Licença | MIT, código aberto |
+| Assinatura | SignPath Foundation; ver "Assinatura" |
+
+## Por que C# com .NET Framework
+
+O .NET Framework já vem no Windows 10 (desde 1607), no 11 e no Server 2016 ou mais novo. O `.exe` leva só o nosso código, e o Windows fornece o resto, inclusive o driver oficial da Microsoft para SQL Server.
+
+| Opção | Tamanho | Motivo |
+|---|---|---|
+| **C# + .NET Framework** | **7 KB** no protótipo com janela, abas e driver | Escolhida |
+| Go | 7,3 MB no protótipo, só com o driver, sem janela | Antivírus marca programas Go como falso positivo com frequência; não tem interface nativa madura |
+| Rust | Não medido | O driver original (`tiberius`) está sem manutenção; existe um fork recente |
+| C# com .NET moderno | Não medido | Leva o runtime junto ou exige instalar |
+| C++ | Não medido | Bem leve, mas erro de memória vira falha de segurança e o desenvolvimento é mais lento |
+| Electron | Não medido | Carrega um navegador inteiro |
+
+**O que aceitamos em troca:** o .NET Framework recebe correções de segurança, mas não novidades. O driver interno não garante o modo `Encrypt=Strict` do SQL Server 2022; confirme na fase 1 e, se um cliente exigir, avalie `Microsoft.Data.SqlClient`.
+
+**Por que alvo 4.6.2 se o suporte dela termina em 12/01/2027:** o alvo é a versão mínima, não a que roda. As versões 4.x se substituem no lugar, então em um Windows 11 o programa roda sobre a 4.8.1. O fim de suporte atinge o Server 2016 como um todo, na mesma data.
+
+**Por que Windows Forms e não WPF:** o uso principal é por Área de Trabalho Remota. Windows Forms desenha com GDI, que costuma ir melhor por RDP, e abre mais rápido.
+
+## Estrutura
+
+```
+querion/
+├── CLAUDE.md
+├── Querion.sln
+├── src/
+│   ├── Querion.Core/          lógica sem tela e sem banco específico
+│   │   ├── Sql/               leitor de SQL, separador de GO, classificador
+│   │   ├── Execution/         execução, cancelamento, transação, limite de linhas
+│   │   ├── Profiles/          conexões salvas e DPAPI
+│   │   └── IDatabaseProvider.cs
+│   ├── Querion.UI/            janelas, abas, editor, grade
+│   ├── Querion.SqlServer/     gera Querion-SqlServer.exe
+│   ├── Querion.Oracle/        fase 5
+│   └── Querion.Postgres/      fase 5
+├── tests/
+│   ├── Querion.Core.Tests/
+│   └── Querion.SqlServer.Tests/   usa LocalDB, só em Windows
+├── docs/
+└── .github/workflows/
+```
+
+**Um `.exe` por banco, um código comum.** É como uma linha de carros com o mesmo chassi e motores diferentes. `Core` e `UI` são o chassi; cada banco só implementa `IDatabaseProvider`: abrir conexão, regras do dialeto e tradução de erros. Sem isso, cada correção teria de ser feita três vezes.
+
+**Como sai um arquivo só:** `Core` e `UI` são compilados **dentro** de cada `.exe`, incluindo os fontes no projeto (`<Compile Include="..\Querion.Core\**\*.cs" />`), e não como DLL. Isso evita ferramentas de junção de DLL, que atrapalham com antivírus.
+
+**Testes de lógica em Linux:** `Querion.Core.Tests` inclui os mesmos fontes e compila também para .NET moderno. O que depende do Windows (DPAPI) fica atrás de interface.
+
+## Decisões técnicas
+
+- **Um leitor de SQL, três usos.** Um único analisador léxico próprio entende comentários, textos e identificadores entre colchetes. Ele alimenta o colorido do editor, a separação por `GO` e o classificador de comandos. Não use expressão regular para achar `WHERE`: `-- WHERE` em comentário enganaria a proteção.
+- **Casos obrigatórios do classificador:** comentário antes do comando, comentário aninhado, `WHERE` dentro de texto ou subconsulta, `WITH ... DELETE`, `SELECT ... INTO`, vários comandos no mesmo lote, `EXEC('...')`.
+- **Conexão:** `Pooling=false`, para que fechar a aba encerre a sessão no servidor. Defina `Application Name=Querion`, para o DBA identificar. Use `SqlCredential` para a senha.
+- **Leitura:** `SqlDataReader` assíncrono, com `DataGridView` em modo virtual e buffer duplo. Nunca use `DataTable.Load` no resultado inteiro.
+- **Escrita:** `SET XACT_ABORT ON` dentro da transação do programa.
+- **Editor:** começar por um teste com `FastColoredTextBox` (C# puro, incluído como fonte; confirmar a licença antes). Evite `ScintillaNET`: ele precisa de DLL nativa. O `RichTextBox` comum estraga o desfazer quando colore o texto.
+- **Início:** se o .NET Framework instalado for menor que 4.6.2, mostrar mensagem clara em vez de quebrar.
+- **Projeto:** formato SDK (`Microsoft.NET.Sdk`, `net462`), com `GenerateSupportedRuntime` e `AutoGenerateBindingRedirects` em `false`, para não gerar `.config` ao lado do `.exe`. Referencie `System.Windows.Forms` com `<Reference>`, em vez de `UseWindowsForms`. Essa combinação foi testada e compila em Linux com o SDK 8. Manifesto com `asInvoker` e suporte a DPI.
+- **Conexões salvas:** `%APPDATA%\Querion\conexoes.json`, com a senha protegida por DPAPI (`CurrentUser`).
+
+## Assinatura
+
+A linguagem não evita o aviso do Windows. São três camadas:
+
+| Camada | O que resolve | Como obter |
+|---|---|---|
+| Programa limpo | Falso positivo de antivírus | Regras do `CLAUDE.md` |
+| Assinatura digital | "Editor desconhecido" | Certificado de autoridade reconhecida |
+| Reputação | Tela azul do SmartScreen | Tempo e downloads, mantendo a mesma assinatura |
+
+**Ninguém consegue garantir zero avisos no primeiro dia.** A Microsoft informa que um arquivo novo pode gerar aviso mesmo assinado, e que a reputação pode levar semanas e centenas de instalações. Sem assinatura, cada versão recomeça do zero. O antivírus ou a política da empresa do cliente também pode bloquear por conta própria.
+
+| Caminho | Custo | Situação |
+|---|---|---|
+| SignPath Foundation | Grátis | **Primeira tentativa.** Exige código aberto com licença OSI e sem componente proprietário. O editor exibido é "SignPath Foundation" |
+| Certum Open Source, na nuvem | € 49 por ano, mais impostos | **Plano B.** Sai como "Open Source Developer" e o seu nome. Confirmar emissão para o Brasil e automação no GitHub Actions |
+| Certificado OV | US$ 150 a 300 por ano | Se quiser o nome da empresa como editor |
+| Azure Artifact Signing | US$ 10 por mês | Não atende o Brasil hoje |
+| Certificado EV | US$ 400 ou mais por ano | Não compensa: desde 2024 não pula mais o SmartScreen |
+| Certificado autoassinado | Grátis | Não serve: para o Windows equivale a não assinar |
+
+Assine toda versão com a mesma identidade e não altere o arquivo depois. Lance versões estáveis e espaçadas: arquivo novo precisa reconquistar confiança.
+
+Fontes: [reputação no SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation), [opções de assinatura](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options), [países do Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart), [termos da SignPath Foundation](https://signpath.org/terms), [Certum](https://shop.certum.eu/open-source-code-signing-on-simplysign.html).
+
+## Riscos já conhecidos para Oracle e PostgreSQL
+
+- **Oracle:** o driver oficial dispensa instalar cliente Oracle, mas a versão atual exige .NET Framework 4.7.2, que não vem no Server 2016. A licença dele é da Oracle, não é código aberto, então a assinatura gratuita da SignPath provavelmente não vale para esse `.exe`.
+- **PostgreSQL:** o driver Npgsql só funciona com .NET Framework até a versão 8; a atual é a 11. Será preciso escolher entre ficar na 8 ou usar outra base nesse `.exe`.
+- Nos dois, o driver é uma DLL que precisa ser embutida, então o arquivo será maior que o do SQL Server.
