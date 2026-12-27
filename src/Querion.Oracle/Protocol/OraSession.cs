@@ -618,7 +618,6 @@ internal sealed class OraSession : IDisposable
         {
             stream.BeginFunction(closeCursors, isPiggyback: true).WriteByte(1).WriteNumber(cursorsToClose.Count);
             foreach (var cursor in cursorsToClose) stream.WriteNumber(cursor);
-            cursorsToClose.Clear();
         }
 
         return stream.BeginFunction(function);
@@ -673,15 +672,22 @@ internal sealed class OraSession : IDisposable
         sentColumns = null;
         lastCursor = 0;
         wasRestarted = false;
-        try
+        lock (gate)
         {
-            lock (gate)
+            if (isInterrupted)
             {
-                if (isInterrupted) throw new OperationCanceledException();
-                isAnswering = true;
+                // Nada foi enviado, então a conexão continua boa.
+                stream.Discard();
+                throw new OperationCanceledException();
             }
 
+            isAnswering = true;
+        }
+
+        try
+        {
             stream.Send();
+            cursorsToClose.Clear();
             ReadAnswer(handle);
             bool mustConsume;
             lock (gate)

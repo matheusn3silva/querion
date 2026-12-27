@@ -208,12 +208,12 @@ public sealed class DriverTests : OracleTest
     public void Cancelar_no_fim_nao_atinge_o_proximo_comando()
     {
         using var session = TestServer.Open();
-        for (var i = 0; i < 60; i++)
+        for (var i = 0; i < 200; i++)
         {
-            var delay = i % 6;
+            var delay = i % 20;
             var cancel = Task.Run(() =>
             {
-                Thread.SpinWait(delay * 4000);
+                Thread.SpinWait(delay * 1500);
                 session.RequestCancel();
             });
             try

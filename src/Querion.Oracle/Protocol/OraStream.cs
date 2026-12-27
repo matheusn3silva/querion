@@ -50,6 +50,7 @@ internal sealed class OraStream(Stream stream) : IDisposable
     private int position;
     private int end;
     private byte sequence;
+    private byte sentSequence;
 
     /// <summary>Tipo do pacote que está sendo lido.</summary>
     public OraPacket Packet { get; private set; }
@@ -122,9 +123,18 @@ internal sealed class OraStream(Stream stream) : IDisposable
         return WriteByte(isPiggyback ? 17 : 3).WriteByte(function).WriteByte(sequence);
     }
 
+    /// <summary>Esquece o que foi montado e não foi enviado.</summary>
+    public void Discard()
+    {
+        Array.Clear(output.GetBuffer(), 0, (int)output.Length);
+        output.SetLength(0);
+        sequence = sentSequence;
+    }
+
     /// <summary>Envia o que foi montado, em quantos pacotes precisar.</summary>
     public void Send(OraPacket type = OraPacket.Data, byte flags = 0)
     {
+        sentSequence = sequence;
         var length = (int)output.Length;
         var content = output.GetBuffer();
         try
