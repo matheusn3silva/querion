@@ -56,7 +56,7 @@ internal sealed class FakeDatabase : IDatabaseProvider
 
     public Task ChangeDatabaseAsync(DbConnection connection, string database, CancellationToken token) => Task.CompletedTask;
 
-    public Task<TransactionState> BeginTransactionAsync(DbConnection connection, CancellationToken token)
+    public Task<TransactionState> BeginTransactionAsync(DbConnection connection, int commits, CancellationToken token)
     {
         var fake = Log(connection, "[ABRE]");
         fake.TransactionId = ++lastTransaction;

@@ -21,7 +21,8 @@ internal interface IDatabaseProvider
     /// <summary>
     /// Abre a transação do programa por fora do script, preparada para que um COMMIT dele não grave.
     /// </summary>
-    Task<TransactionState> BeginTransactionAsync(DbConnection connection, CancellationToken token);
+    /// <param name="commits">Quantos COMMIT o script pode executar.</param>
+    Task<TransactionState> BeginTransactionAsync(DbConnection connection, int commits, CancellationToken token);
 
     /// <summary>Lê a situação da transação, sem abrir nem fechar nada.</summary>
     Task<TransactionState> ReadTransactionAsync(DbConnection connection, CancellationToken token);

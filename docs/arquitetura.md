@@ -78,7 +78,7 @@ querion/
 - **Limite de linhas:** ao atingir o limite, a leitura é cancelada, e isso interrompe também o resto do lote. Por isso, só acontece quando o script inteiro é `SELECT`. Nos outros, a leitura vai até o fim, sem guardar as linhas.
 - **Leitura:** `SqlDataReader` assíncrono, com `DataGridView` em modo virtual e buffer duplo. Nunca use `DataTable.Load` no resultado inteiro.
 - **Escrita:** o `ScriptPlan` decide, antes de enviar qualquer coisa, se o script é recusado, se exige aviso e se precisa de confirmação. A `DatabaseSession` recusa script com aviso não aceito, então a tela não consegue pular o fluxo.
-- **Transação do programa:** `SET XACT_ABORT ON` e cinco `BEGIN TRAN` por fora do script. Um `COMMIT` a mais, dentro de um `IF` ou de uma procedure, fecha um nível, e só o último grava. `SET IMPLICIT_TRANSACTIONS ON` faz com que uma alteração depois de um `ROLLBACK` caia em outra transação, em vez de ser gravada direto.
+- **Transação do programa:** `SET XACT_ABORT ON` e vários `BEGIN TRAN` por fora do script: um para cada `COMMIT` que ele pode executar, mais cinco de reserva para os que estão dentro de uma procedure. Cada `COMMIT` fecha um nível, e só o último grava. `SET IMPLICIT_TRANSACTIONS ON` faz com que uma alteração depois de um `ROLLBACK` caia em outra transação, em vez de ser gravada direto.
 - **Conferência da transação:** o programa guarda o número da transação (`sys.dm_exec_requests`, que todo usuário pode ler para a própria sessão). Se ele mudar, uma procedure encerrou a transação, e a tela avisa que parte pode já estar gravada. O número é conferido de novo antes de gravar.
 - **Contagem de linhas:** é a que o servidor informa, e pode incluir linhas alteradas por gatilhos. Com procedure, aparece como "pelo menos".
 - **Editor próprio** (`CodeEditor`), que desenha só as linhas visíveis, direto no GDI. Num texto de 890 mil caracteres, cada letra digitada leva cerca de 12 ms. O texto, o cursor e o desfazer ficam em `Core/Editing`, sem depender da tela, e por isso são testados em qualquer sistema. Descartados: `FastColoredTextBox` (licença LGPLv3, mais exigente que a MIT, e a SignPath pede que a equipe mantenha todo o código que assina), `ScintillaNET` (precisa de DLL nativa) e `RichTextBox` (estraga o desfazer quando colore o texto).
@@ -120,6 +120,15 @@ Fontes: [reputação no SmartScreen](https://learn.microsoft.com/windows/apps/pa
 3. Crie a tag no commit da `main` e envie. O GitHub Actions compila, verifica e publica. Versões 0.x saem como pré-lançamento.
 
 Mudar o fluxo de release em um pull request roda um ensaio, que faz tudo menos publicar.
+
+## Revisão de segurança
+
+O que foi conferido antes da versão 1.0, e os limites que ficam:
+
+- **Leitura do script:** um teste compara o programa com um SQL Server de verdade, caractere por caractere, para garantir que o servidor não enxergue um comando que o programa não viu.
+- **Senha:** fica em `SecureString` e fora da string de conexão. O campo de senha do Windows Forms ainda cria um texto comum na memória por um instante; não há como evitar.
+- **CSV:** os valores saem como estão no banco. Um texto que começa com `=` pode ser lido como fórmula pelo Excel, como acontece com o CSV de qualquer ferramenta. Trocar o valor evitaria isso, mas estragaria o dado para quem vai importá-lo.
+- **Procedure:** o que ela grava por conta própria não dá para impedir, só avisar antes e perceber depois.
 
 ## Riscos já conhecidos para Oracle e PostgreSQL
 

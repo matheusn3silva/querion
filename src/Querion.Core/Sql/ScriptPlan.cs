@@ -39,12 +39,15 @@ internal sealed class ScriptPlan
     private static readonly HashSet<string> ControlFlow =
         ["BEGIN", "BREAK", "CONTINUE", "DECLARE", "ELSE", "END", "IF", "PRINT", "RAISERROR", "RETURN", "THROW", "WAITFOR"];
 
+    private const int MaximumCommits = 10_000;
+
     private readonly HashSet<string> savePoints = new(StringComparer.Ordinal);
     private readonly HashSet<string> tables = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<RiskyStatement> withoutWhere = [];
     private readonly int firstLine;
     private bool wasAuthorized;
     private long openTransactions;
+    private long commits;
     private string? firstTable;
 
     private ScriptPlan(string script, int firstLine)
@@ -84,6 +87,9 @@ internal sealed class ScriptPlan
 
     /// <summary>Tem ROLLBACK da transação inteira.</summary>
     public bool RollsBack { get; private set; }
+
+    /// <summary>Quantos COMMIT o script pode executar, contando as repetições do GO.</summary>
+    public int Commits => (int)commits;
 
     /// <summary>Cria ou usa tabela temporária, que some quando a conexão fecha.</summary>
     public bool UsesTemporary { get; private set; }
@@ -149,6 +155,7 @@ internal sealed class ScriptPlan
         for (var i = 0; i < batch.Repeat; i++)
         {
             var openBefore = openTransactions;
+            var commitsBefore = commits;
             var rolledBackBefore = RollsBack;
             foreach (var statement in statements)
             {
@@ -157,9 +164,22 @@ internal sealed class ScriptPlan
 
             // Se nada piorou nesta volta, as próximas serão iguais.
             var opened = openTransactions - openBefore;
-            if (opened < 0 || RollsBack != rolledBackBefore) continue;
-            openTransactions += opened * (batch.Repeat - i - 1);
-            break;
+            var isStable = opened >= 0 && RollsBack == rolledBackBefore;
+            if (isStable)
+            {
+                openTransactions += opened * (batch.Repeat - i - 1);
+                commits += (commits - commitsBefore) * (batch.Repeat - i - 1);
+            }
+
+            if (commits > MaximumCommits)
+            {
+                return new QueryNote(
+                    "O script repete o COMMIT vezes demais",
+                    $"O máximo é {MaximumCommits:N0}. Diminua o número depois do GO. Nada deste script foi executado.",
+                    line: LineOf(batch));
+            }
+
+            if (isStable) break;
         }
 
         return null;
@@ -181,6 +201,7 @@ internal sealed class ScriptPlan
                         + "Confirmar. Nada deste script foi executado.");
             case { Command: "COMMIT" }:
                 openTransactions--;
+                commits++;
                 return null;
             case { Command: "ROLLBACK" }:
                 if (statement.Name is null || !savePoints.Contains(statement.Name)) RollsBack = true;

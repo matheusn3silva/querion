@@ -309,7 +309,7 @@ internal sealed class DatabaseSession : IDisposable
         bool changedNothing;
         try
         {
-            started = await provider.BeginTransactionAsync(open, run.Token).ConfigureAwait(false);
+            started = await provider.BeginTransactionAsync(open, plan.Commits, run.Token).ConfigureAwait(false);
             await runner.RunAsync().ConfigureAwait(false);
             ended = await provider.ReadTransactionAsync(open, run.Token).ConfigureAwait(false);
             run.Token.ThrowIfCancellationRequested();

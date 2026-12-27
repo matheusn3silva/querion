@@ -75,6 +75,26 @@ public sealed class ScriptPlanTests
     public void COMMIT_sem_BEGIN_TRAN_gravaria_sem_confirmacao(string script) =>
         StringAssert.StartsWith(ScriptPlan.Create(script, 1).Problem!.Title, "COMMIT sem");
 
+    /// <summary>O programa abre um nível de transação para cada um. Contar a menos gravaria sem confirmação.</summary>
+    [TestMethod]
+    [DataRow("DELETE Pedidos WHERE Id = 1", 0)]
+    [DataRow("BEGIN TRAN DELETE Pedidos WHERE Id = 1 COMMIT", 1)]
+    [DataRow("IF @@TRANCOUNT = 0 BEGIN TRAN DELETE Pedidos WHERE Id = 1 COMMIT\nGO 10", 10)]
+    [DataRow("BEGIN TRAN BEGIN TRAN BEGIN TRAN\nGO\nCOMMIT\nGO 3", 3)]
+    [DataRow("BEGIN TRAN\nGO 4\nBEGIN TRAN COMMIT COMMIT\nGO 4\nBEGIN TRAN COMMIT", 9)]
+    public void Conta_cada_COMMIT_que_pode_rodar(string script, int commits)
+    {
+        var plan = ScriptPlan.Create(script, 1);
+        Assert.IsNull(plan.Problem, plan.Problem?.Title);
+        Assert.AreEqual(commits, plan.Commits);
+    }
+
+    [TestMethod]
+    [DataRow("BEGIN TRAN COMMIT\nGO 2147483647")]
+    [DataRow("BEGIN TRAN\nGO 2147483647\nCOMMIT\nGO 2147483647")]
+    public void COMMIT_repetido_demais_e_bloqueado(string script) =>
+        StringAssert.Contains(ScriptPlan.Create(script, 1).Problem!.Title, "vezes demais");
+
     [TestMethod]
     [DataRow("ROLLBACK UPDATE Pedidos SET a = 1 WHERE Id = 1")]
     [DataRow("BEGIN TRAN DELETE Pedidos WHERE Id = 1 ROLLBACK\nGO\nDELETE Pedidos WHERE Id = 1")]

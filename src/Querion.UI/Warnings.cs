@@ -95,6 +95,6 @@ internal static class Warnings
             body.Add($"Por segurança, o script da linha {statement.Line} em diante é tratado como se pudesse alterar dados, no banco {place}.");
         }
 
-        body.Add("Se houver um COMMIT dentro dele, parte pode ser gravada **antes** da sua confirmação.");
+        body.Add("Se houver um COMMIT nesse código, parte pode ser gravada **antes** da sua confirmação.");
     }
 }

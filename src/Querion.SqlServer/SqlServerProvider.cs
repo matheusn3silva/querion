@@ -11,6 +11,9 @@ namespace Querion.SqlServer;
 
 internal sealed class SqlServerProvider : IDatabaseProvider
 {
+    /// <summary>Níveis de transação para os COMMIT que o programa não enxerga, dentro de uma procedure.</summary>
+    private const int SpareLevels = 5;
+
     public async Task<DbConnection> OpenAsync(
         ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token)
     {
@@ -44,15 +47,18 @@ internal sealed class SqlServerProvider : IDatabaseProvider
         ExecuteAsync(connection, $"USE [{database.Replace("]", "]]")}]", token);
 
     /// <remarks>
-    /// Os níveis extras protegem de um COMMIT a mais, dentro de um IF ou de uma procedure: ele fecha um nível,
-    /// mas só o último grava. IMPLICIT_TRANSACTIONS faz com que uma alteração depois de um ROLLBACK caia em
-    /// outra transação, em vez de ser gravada direto.
+    /// Um COMMIT fecha um nível, e só o último grava. Por isso há um nível para cada COMMIT do script, mesmo que o
+    /// BEGIN TRAN dele esteja em um IF que não rode, e mais os de reserva. IMPLICIT_TRANSACTIONS faz com que uma
+    /// alteração depois de um ROLLBACK caia em outra transação, em vez de ser gravada direto. NOCOUNT pode ter ficado
+    /// ligado por um script anterior e esconderia a quantidade de linhas.
     /// </remarks>
-    public Task<TransactionState> BeginTransactionAsync(DbConnection connection, CancellationToken token) => ReadStateAsync(
+    public Task<TransactionState> BeginTransactionAsync(DbConnection connection, int commits, CancellationToken token) => ReadStateAsync(
         connection,
-        """
+        $"""
+        SET NOCOUNT OFF;
         SET XACT_ABORT ON;
-        BEGIN TRAN; BEGIN TRAN; BEGIN TRAN; BEGIN TRAN; BEGIN TRAN;
+        DECLARE @levels int = {commits + SpareLevels};
+        WHILE @levels > 0 BEGIN BEGIN TRAN; SET @levels -= 1; END;
         SET IMPLICIT_TRANSACTIONS ON;
         SELECT @@TRANCOUNT, XACT_STATE(),
             (SELECT MAX(transaction_id) FROM sys.dm_exec_requests WHERE session_id = @@SPID);

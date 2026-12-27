@@ -52,6 +52,7 @@ public sealed class ConfirmationDbTests
     [DataRow("BEGIN TRAN\nGO\n" + Update + "\nGO\nCOMMIT")]
     [DataRow("BEGIN TRAN " + Update + " COMMIT\nGO 5")]
     [DataRow("IF 1 = 0 BEGIN TRAN " + Update + " COMMIT")]
+    [DataRow("IF @@TRANCOUNT = 0 BEGIN TRAN " + Update + " COMMIT\nGO 10")]
     [DataRow(Update + " EXEC('COMMIT')")]
     [DataRow("EXEC tempdb.dbo.QuerionConfirmaDeMais")]
     [DataRow("EXEC tempdb.dbo.QuerionDesfazEAltera")]
@@ -98,6 +99,42 @@ public sealed class ConfirmationDbTests
         Assert.AreEqual(ChangeResult.Saved, (await session.ConfirmAsync()).Result);
         Assert.AreEqual("12000/12", Read());
         await AssertCleanAsync(session);
+    }
+
+    [TestMethod]
+    public async Task NOCOUNT_de_um_script_anterior_nao_esconde_a_quantidade()
+    {
+        using var session = await ConnectAsync();
+        await RunAsync(session, "SET NOCOUNT ON");
+        await session.UndoAsync();
+        await RunAsync(session, Update);
+        Assert.AreEqual(12, session.Pending!.Rows);
+    }
+
+    /// <summary>O programa pede ao servidor no máximo 1 MB por valor. Isso não pode cortar o que é gravado.</summary>
+    [TestMethod]
+    public async Task O_limite_de_leitura_nao_corta_o_que_e_gravado()
+    {
+        const string big = "tempdb.dbo.QuerionGrande";
+        const int size = 3_000_000;
+        LocalDb.Execute($"""
+            IF OBJECT_ID('{big}') IS NOT NULL DROP TABLE {big};
+            CREATE TABLE {big} (Id int PRIMARY KEY, Texto varchar(max), Bytes varbinary(max));
+            INSERT {big} VALUES (1, REPLICATE(CAST('a' AS varchar(max)), {size}), CAST(REPLICATE(CAST('a' AS varchar(max)), {size}) AS varbinary(max)));
+            """);
+
+        using var session = await ConnectAsync();
+        await RunAsync(session, $"""
+            INSERT {big} SELECT 2, Texto, Bytes FROM {big} WHERE Id = 1;
+            INSERT {big} VALUES (3, '', 0x);
+            UPDATE {big} SET Texto = (SELECT Texto FROM {big} WHERE Id = 1), Bytes = (SELECT Bytes FROM {big} WHERE Id = 1) WHERE Id = 3;
+            DECLARE @texto varchar(max), @bytes varbinary(max);
+            SELECT @texto = Texto, @bytes = Bytes FROM {big} WHERE Id = 1;
+            INSERT {big} VALUES (4, @texto, @bytes);
+            """);
+        Assert.AreEqual(ChangeResult.Saved, (await session.ConfirmAsync()).Result);
+        Assert.AreEqual(4, LocalDb.Execute($"SELECT COUNT(*) FROM {big} WHERE DATALENGTH(Texto) = {size} AND DATALENGTH(Bytes) = {size}"));
+        LocalDb.Execute($"DROP TABLE {big}");
     }
 
     [TestMethod]
@@ -230,7 +267,7 @@ public sealed class ConfirmationDbTests
             command.ExecuteNonQuery();
         }
 
-        var started = await provider.BeginTransactionAsync(connection, CancellationToken.None);
+        var started = await provider.BeginTransactionAsync(connection, 0, CancellationToken.None);
         var later = await provider.ReadTransactionAsync(connection, CancellationToken.None);
         Assert.IsTrue(started.IsOpen);
         Assert.IsNotNull(started.Id);

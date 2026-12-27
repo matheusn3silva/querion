@@ -208,6 +208,10 @@ internal sealed class QueryView : Panel
             Place(limitLabel, 4);
             Place(limits, 0);
 
+            // Em janela estreita, quem cede espaço é o nome do banco. Mudar a largura refaz o layout.
+            var excess = limits.Right + Dpi.Px(12) - bar.Width;
+            databases.Width = Math.Max(Dpi.Px(80), Math.Min(Dpi.Px(170), databases.Width - excess));
+
             void Place(Control control, int gap)
             {
                 var offset = control is Label { AutoSize: true } ? Dpi.Px(1) : 0;
