@@ -2,7 +2,13 @@
 
 Cliente SQL portátil para Windows. É um único `.exe`, sem instalação, para consultar e corrigir dados em computadores que não têm SSMS nem SQL Developer.
 
-> **Em teste.** O programa já faz tudo o que está previsto para a versão 1.0, mas ela ainda não foi publicada.
+**[Baixar a versão mais recente](https://github.com/matheusn3silva/querion/releases/latest)**
+
+O arquivo ainda não tem assinatura digital, então o Windows pode avisar que o editor é desconhecido. Para conferir se ele é o original, compare o SHA-256 com o da página da versão:
+
+```powershell
+Get-FileHash .\Querion-SqlServer.exe
+```
 
 ## O que ele faz
 
