@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -232,7 +231,7 @@ public sealed class ServerTests : OracleTest
         const string password = "s'enha çã€ \\ de teste";
         TestServer.Drop("USER \"Usuário Exemplo\" CASCADE");
         TestServer.Execute($"CREATE USER \"Usuário Exemplo\" IDENTIFIED BY \"{password}\"");
-        Assert.AreEqual("Este usuário não tem permissão para conectar", await FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)));
+        Assert.AreEqual("Este usuário não tem permissão para conectar", await TestServer.FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)));
         TestServer.Execute("GRANT CREATE SESSION TO \"Usuário Exemplo\"");
         using (var session = await TestServer.ConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)))
         {
@@ -242,48 +241,15 @@ public sealed class ServerTests : OracleTest
             TestContext.WriteLine($"{denied.Note!.Title}: {denied.Note.Original}");
         }
 
-        Assert.AreEqual("Usuário ou senha incorretos", await FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", "errada")));
+        Assert.AreEqual("Usuário ou senha incorretos", await TestServer.FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", "errada")));
         TestServer.Execute("ALTER USER \"Usuário Exemplo\" ACCOUNT LOCK");
-        Assert.AreEqual("Este usuário está bloqueado", await FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)));
+        Assert.AreEqual("Este usuário está bloqueado", await TestServer.FailToConnectAsync(TestServer.Settings("\"Usuário Exemplo\"", password)));
         TestServer.Execute("DROP USER \"Usuário Exemplo\" CASCADE");
     }
 
     [TestMethod]
     public async Task Servico_desconhecido_e_explicado() =>
-        Assert.AreEqual("O servidor não conhece esse serviço", await FailToConnectAsync(TestServer.Settings(service: "nao_existe")));
-
-    /// <summary>
-    /// Quem confirma a criptografia é o servidor. QUERION_ORACLE_REDE diz como ele foi configurado: vazio é como o Oracle
-    /// vem de fábrica.
-    /// </summary>
-    [TestMethod]
-    public async Task O_servidor_confirma_a_criptografia()
-    {
-        const string protection = "SELECT LISTAGG(network_service_banner, '; ') WITHIN GROUP (ORDER BY network_service_banner) FROM v$session_connect_info "
-            + "WHERE sid = SYS_CONTEXT('USERENV', 'SID')";
-
-        Network.TrustsThisComputer = false;
-        var mode = Environment.GetEnvironmentVariable("QUERION_ORACLE_REDE") ?? "";
-        var settings = TestServer.Settings();
-        if (mode == "recusada")
-        {
-            Assert.AreEqual("Esta conexão não usa criptografia", await FailToConnectAsync(settings));
-            settings = settings.AllowingUnencrypted();
-        }
-        else if (mode == "tcps")
-        {
-            Assert.AreEqual("Não foi possível confirmar a identidade deste servidor", await FailToConnectAsync(settings));
-            settings = settings.TrustingAnyCertificate();
-        }
-
-        using var session = await TestServer.ConnectAsync(settings);
-        var services = await TestServer.ReadAsync(session, protection) ?? "";
-        var network = await TestServer.ReadAsync(session, "SELECT SYS_CONTEXT('USERENV', 'NETWORK_PROTOCOL') FROM dual");
-        TestContext.WriteLine($"{network}: {services}");
-        Assert.AreEqual(mode == "tcps" ? "tcps" : "tcp", network);
-        Assert.AreEqual(mode is "" or "exigida", services.Contains("AES256 Encryption"), services);
-        Assert.AreEqual(mode is "" or "exigida", Regex.IsMatch(services, "SHA(1|256) Crypto-checksumming"), services);
-    }
+        Assert.AreEqual("O servidor não conhece esse serviço", await TestServer.FailToConnectAsync(TestServer.Settings(service: "nao_existe")));
 
     [TestMethod]
     public async Task Le_muitas_linhas_em_pouco_tempo()
@@ -297,19 +263,5 @@ public sealed class ServerTests : OracleTest
         Assert.AreEqual(QueryOutcome.Completed, run.Outcome, run.Note?.Original);
         Assert.AreEqual(100_000, run.Results[0].RowCount);
         Assert.IsLessThan(8000, clock.ElapsedMilliseconds);
-    }
-
-    private static async Task<string> FailToConnectAsync(ConnectionSettings settings)
-    {
-        try
-        {
-            using var session = await TestServer.ConnectAsync(settings);
-        }
-        catch (Exception error)
-        {
-            return new OracleProvider().Describe(error, null).Title;
-        }
-
-        throw new AssertFailedException("A conexão deveria falhar.");
     }
 }

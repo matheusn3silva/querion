@@ -74,6 +74,21 @@ internal static class TestServer
     public static Task<DatabaseSession> ConnectAsync(ConnectionSettings? settings = null) =>
         DatabaseSession.ConnectAsync(new OracleProvider(), settings ?? Settings(), CancellationToken.None);
 
+    /// <summary>Tenta conectar e devolve o título do erro.</summary>
+    public static async Task<string> FailToConnectAsync(ConnectionSettings settings)
+    {
+        try
+        {
+            using var session = await ConnectAsync(settings);
+        }
+        catch (Exception error)
+        {
+            return new OracleProvider().Describe(error, null).Title;
+        }
+
+        throw new AssertFailedException("A conexão deveria falhar.");
+    }
+
     /// <summary>
     /// Outra conexão, para preparar e conferir por fora do programa. É uma só para todos os testes: abrir muitas em pouco
     /// tempo faz o ouvinte do Oracle 11 achar que o servidor está cheio.
