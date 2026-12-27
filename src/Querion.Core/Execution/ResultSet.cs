@@ -28,6 +28,9 @@ internal sealed class ResultSet(IReadOnlyList<ResultColumn> columns)
     /// <summary>A leitura parou antes do fim.</summary>
     public bool IsPartial { get; set; }
 
+    /// <summary>Algum valor passou do tamanho máximo e está incompleto.</summary>
+    public bool HasCutValue { get; set; }
+
     /// <summary>Valor de uma célula. Nulo significa NULL no banco.</summary>
     public object? GetValue(int row, int column)
     {

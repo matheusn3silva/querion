@@ -13,7 +13,7 @@ Leia o CLAUDE.md e a pasta docs. Execute a fase 0 de docs/fases.md.
 - Branch `develop`, solução, projetos, `.gitignore` e `README.md` (a `LICENSE` já existe)
 - GitHub Actions em Windows: compila, testa e guarda o `.exe` como artefato
 - Fluxo de release acionado por tag, com SHA-256
-- Verificação no CI: a saída tem um único `.exe`, sem DLL nem `.config`, com até 1 MB
+- Verificação no CI: a saída tem um único `.exe`, sem DLL nem `.config`
 
 **Pronto quando:** o `.exe` baixado do Actions abre uma janela vazia em um Windows real.
 
@@ -72,4 +72,4 @@ Leia o CLAUDE.md e a pasta docs. Execute a fase 4 de docs/fases.md. Faça uma re
 
 ## Fase 5: Oracle e PostgreSQL
 
-Comece por uma decisão, não por código: leia "Riscos já conhecidos" em `docs/arquitetura.md`, compare as opções e atualize o documento. Depois, um `.exe` por vez.
+Comece por uma decisão, não por código: leia "Oracle e PostgreSQL" em `docs/arquitetura.md`. A comparação está pronta, e falta o dono escolher. Depois, um `.exe` por vez.

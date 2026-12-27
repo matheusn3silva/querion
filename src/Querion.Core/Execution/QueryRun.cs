@@ -28,6 +28,7 @@ internal sealed class QueryRun
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly CancellationTokenSource cancellation = new();
     private QueryOutcome outcome;
+    private QueryNote? note;
 
     public CancellationToken Token => cancellation.Token;
 
@@ -51,6 +52,12 @@ internal sealed class QueryRun
         get { lock (gate) return messages.ToArray(); }
     }
 
+    /// <summary>O que houve, quando há algo a dizer além das mensagens.</summary>
+    public QueryNote? Note
+    {
+        get { lock (gate) return note; }
+    }
+
     public void AddMessage(string message)
     {
         lock (gate)
@@ -68,12 +75,17 @@ internal sealed class QueryRun
     }
 
     /// <summary>Encerra a execução. Só o primeiro encerramento vale.</summary>
-    public void Finish(QueryOutcome value, string? message = null)
+    public void Finish(QueryOutcome value, string? message = null) => Finish(value, message, null);
+
+    public void Finish(QueryOutcome value, QueryNote reason) => Finish(value, null, reason);
+
+    private void Finish(QueryOutcome value, string? message, QueryNote? reason)
     {
         lock (gate)
         {
             if (outcome != QueryOutcome.Running) return;
             if (message is not null) messages.Add(message);
+            note = reason;
             clock.Stop();
             outcome = value;
         }

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Querion.Core.Execution;
+using Querion.Core.Sql;
 
 namespace Querion.Core.Tests.Execution;
 
@@ -14,12 +15,10 @@ public sealed class DatabaseSessionTests
     private readonly FakeDatabase database = new();
 
     [TestMethod]
-    [DataRow("DELETE FROM Pedidos")]
     [DataRow("SELECT 1\nGO\nDROP TABLE Pedidos")]
-    [DataRow("EXEC sp_who")]
-    [DataRow("DECLARE @x int")]
-    [DataRow("SELECT 'sem fim")]
-    public async Task Bloqueia_o_script_inteiro_quando_nao_e_so_consulta(string script)
+    [DataRow("COMMIT")]
+    [DataRow("")]
+    public async Task Script_recusado_nao_envia_nada_ao_servidor(string script)
     {
         using var session = await ConnectAsync();
         var run = await RunAsync(session, script);
@@ -31,9 +30,10 @@ public sealed class DatabaseSessionTests
     public async Task O_bloqueio_diz_o_comando_e_a_linha_do_editor()
     {
         using var session = await ConnectAsync();
-        var run = session.Start("SELECT 1\r\nGO\r\nSELECT 2\r\nDELETE FROM Pedidos", firstLine: 10, rowLimit: 10);
+        var run = session.Start(ScriptPlan.Create("SELECT 1\r\nGO\r\nSELECT 2\r\nDROP TABLE Pedidos", firstLine: 10), rowLimit: 10);
         await run.Completion;
-        StringAssert.EndsWith(run.Messages[0], "linha 13: DELETE");
+        Assert.AreEqual(13, run.Note!.Line);
+        StringAssert.StartsWith(run.Note.Title, "DROP TABLE");
     }
 
     [TestMethod]
@@ -91,8 +91,49 @@ public sealed class DatabaseSessionTests
         Assert.HasCount(2, database.Sent);
 
         // O lote começa na linha 2 (a do GO), e o erro de teste fica na linha 2 dele.
-        StringAssert.StartsWith(run.Messages[1], "Linha 3: Erro de teste");
-        StringAssert.EndsWith(run.Messages[1], "original");
+        Assert.AreEqual(3, run.Note!.Line);
+        Assert.AreEqual("Erro de teste", run.Note.Title);
+        Assert.AreEqual("original", run.Note.Original);
+    }
+
+    [TestMethod]
+    public async Task A_copia_da_sessao_so_conecta_quando_executa()
+    {
+        using var session = await ConnectAsync();
+        using var copy = session.Clone();
+        Assert.AreEqual("Vendas", copy.Database);
+        Assert.HasCount(1, database.Connections);
+        await RunAsync(copy, "SELECT 1");
+        await RunAsync(session, "SELECT 1");
+        Assert.HasCount(2, database.Connections);
+    }
+
+    [TestMethod]
+    public async Task Fecha_a_conexao_parada_e_reconecta_sozinha()
+    {
+        using var session = await ConnectAsync();
+        await RunAsync(session, "SELECT 1");
+        session.CloseIfIdle(TimeSpan.FromMinutes(10));
+        await RunAsync(session, "SELECT 1");
+        Assert.HasCount(1, database.Connections);
+
+        session.CloseIfIdle(TimeSpan.Zero);
+        await RunAsync(session, "SELECT 1");
+        Assert.HasCount(2, database.Connections);
+    }
+
+    [TestMethod]
+    public async Task Nao_fecha_por_inatividade_durante_uma_consulta()
+    {
+        var answer = new TaskCompletionSource<DbDataReader>();
+        database.Execute = (_, _) => answer.Task;
+        using var session = await ConnectAsync();
+        var run = session.Start(ScriptPlan.Create("SELECT 1", 1), 10);
+        session.CloseIfIdle(TimeSpan.Zero);
+        answer.SetResult(FakeDatabase.Table(1));
+        await run.Completion;
+        Assert.AreEqual(QueryOutcome.Completed, run.Outcome);
+        Assert.AreEqual(System.Data.ConnectionState.Open, database.Connections[0].State);
     }
 
     [TestMethod]
@@ -106,7 +147,7 @@ public sealed class DatabaseSessionTests
             return FakeDatabase.Table(0);
         };
         using var session = await ConnectAsync();
-        var run = session.Start("SELECT 1", 1, 10);
+        var run = session.Start(ScriptPlan.Create("SELECT 1", 1), 10);
         await sent.Task;
         await session.StopAsync();
         Assert.AreEqual(QueryOutcome.Cancelled, run.Outcome);
@@ -126,7 +167,7 @@ public sealed class DatabaseSessionTests
             return never.Task;
         };
         using var session = await ConnectAsync();
-        var run = session.Start("SELECT 1", 1, 10);
+        var run = session.Start(ScriptPlan.Create("SELECT 1", 1), 10);
         await sent.Task;
 
         var clock = Stopwatch.StartNew();
@@ -159,7 +200,7 @@ public sealed class DatabaseSessionTests
 
     private static async Task<QueryRun> RunAsync(DatabaseSession session, string script, int rowLimit = 1000)
     {
-        var run = session.Start(script, 1, rowLimit);
+        var run = session.Start(ScriptPlan.Create(script, 1), rowLimit);
         await run.Completion;
         return run;
     }

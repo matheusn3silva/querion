@@ -26,6 +26,8 @@ Você está no servidor de um cliente sem SSMS e precisa consultar ou corrigir u
 └──────────────────────────────────────────────────────────────────┘
 ```
 
+O desenho de cada tela está em [telas.md](telas.md).
+
 - Fonte da interface: Segoe UI. Editor: Cascadia Mono quando o Windows tiver (vem no 11); senão, Consolas. Nenhuma fonte é embutida.
 - Tema claro e suave: fundo `#F7F8FA`, superfície `#FFFFFF`, texto `#2B2F36`, borda `#E3E6EB`, destaque `#3B6EA8`, perigo `#B4483F`.
 - Poucos botões. Tudo o que é frequente tem atalho.
@@ -37,12 +39,13 @@ Você está no servidor de um cliente sem SSMS e precisa consultar ou corrigir u
 | Ctrl+T | Nova aba com a mesma conexão |
 | Ctrl+Shift+T | Nova aba com outra conexão |
 | Ctrl+W | Fecha a aba |
-| Ctrl+Tab | Próxima aba |
+| Ctrl+Tab e Ctrl+Shift+Tab | Próxima aba e aba anterior |
+| Ctrl+C e Ctrl+Shift+C, na grade | Copia as células, sem e com cabeçalho |
 
 ## Conexão
 
 - Campos: servidor, banco (opcional), autenticação (Windows ou SQL), usuário e senha.
-- **Salvar a conexão** guarda servidor, usuário e cor. **Salvar a senha** é uma opção separada, desmarcada por padrão.
+- **Salvar a conexão** guarda servidor, usuário e cor. **Salvar a senha** é uma opção separada, desmarcada por padrão. As duas só acontecem depois que a conexão funciona.
 - A conexão usa criptografia e valida o certificado. Muitos servidores internos usam certificado próprio e vão falhar nessa validação. Nesse caso, mostre: "Não foi possível confirmar a identidade deste servidor", com **Cancelar** (padrão) e **Conectar mesmo assim**. Nunca aceite em silêncio.
 - Erros em português claro, com o texto original do SQL Server disponível logo abaixo.
 
@@ -51,7 +54,7 @@ Você está no servidor de um cliente sem SSMS e precisa consultar ou corrigir u
 - Cada aba tem a **própria conexão**. Transação ou tabela temporária de uma aba não aparece em outra.
 - É possível ter abas com o mesmo usuário ou com usuários e servidores diferentes ao mesmo tempo.
 - Cada conexão salva tem uma cor, exibida na aba e na barra inferior, para não confundir cliente A com cliente B.
-- A conexão só abre quando a aba executa algo. Depois de 10 minutos parada e sem transação, ela fecha; reabre sozinha no próximo comando.
+- A conexão só abre quando a aba executa algo. Depois de 10 minutos parada, sem transação e sem tabela temporária, ela fecha; reabre sozinha no próximo comando.
 - Fechar aba com transação aberta exige escolher entre confirmar e desfazer.
 
 ## Consultas
@@ -60,7 +63,7 @@ Você está no servidor de um cliente sem SSMS e precisa consultar ou corrigir u
 - Para em 1.000 linhas por padrão e avisa: "Mostrando as primeiras 1.000 linhas". O limite pode mudar por aba. Ao parar, cancela a leitura no servidor.
 - Aceita vários resultados e scripts com `GO`.
 - `NULL` aparece diferente de texto vazio.
-- Copia células com ou sem cabeçalho e exporta para CSV em UTF-8.
+- Copia células com ou sem cabeçalho e exporta para CSV em UTF-8. A cópia e o arquivo levam o valor inteiro, mesmo quando a grade o mostra encurtado.
 
 ## Alterações de dados
 
@@ -71,6 +74,7 @@ Você está no servidor de um cliente sem SSMS e precisa consultar ou corrigir u
 | `UPDATE` ou `DELETE` sem `WHERE` | Aviso forte **antes** de executar; depois, o fluxo normal |
 | `EXEC` de procedure | Avisa que não dá para prever o efeito; depois, o fluxo normal |
 | `DROP`, `TRUNCATE`, `ALTER`, `CREATE`, `GRANT` e semelhantes | Bloqueado na versão 1.0, exceto em tabela temporária (`#nome`) |
+| Qualquer comando que só atinge tabela temporária | Executa direto: não é dado do cliente |
 | Não reconhecido | Tratado como `EXEC` |
 
 Fluxo de confirmação:
@@ -88,6 +92,8 @@ Script que já controla transação passa pelo mesmo fluxo:
 - `COMMIT` sem um `BEGIN TRAN` antes dele no mesmo script é bloqueado, porque gravaria sem confirmação.
 - Alteração de dados depois de um `ROLLBACK` no mesmo script é bloqueada: o `ROLLBACK` encerra também a transação do programa, e o que vem depois seria gravado direto.
 - Se um lote separado por `GO` falhar, os seguintes não rodam, pelo mesmo motivo.
+- `BEGIN TRAN`, `COMMIT` ou `ROLLBACK` no mesmo lote que `WHILE` ou `GOTO` é bloqueado, porque não dá para contar quantas vezes ele vai rodar.
+- Se nenhuma linha mudou, o programa desfaz e avisa, sem pedir confirmação.
 
 Uma procedure com `COMMIT` próprio pode gravar antes da confirmação. O aviso de `EXEC` precisa dizer isso. Se a transação do programa não existir mais no fim da execução, mostre que os dados podem já ter sido gravados, em vez da faixa de confirmação.
 
@@ -97,7 +103,7 @@ Uma procedure com `COMMIT` próprio pode gravar antes da confirmação. O aviso 
 
 | Item | Meta |
 |---|---|
-| Tamanho do `.exe` | Até 1 MB |
+| Tamanho do `.exe` | Sem limite fixo. O que importa é abrir rápido e gastar pouca memória em computador fraco |
 | Abrir a janela (segunda abertura, PC comum) | Até 1 segundo |
 | Memória parado, uma aba | Até 60 MB |
 | Cancelar consulta longa | Tela livre em até 1 segundo |

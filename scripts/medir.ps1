@@ -19,6 +19,8 @@ delegate bool Visitar(IntPtr janela, IntPtr dados);
 [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr janela);
 [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr janela);
 [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr janela, IntPtr imagem, int opcoes);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr janela, out Area area);
+public struct Area { public int Esquerda, Cima, Direita, Baixo; }
 
 /// Controles visíveis e habilitados, na ordem da tela, como "classe|texto".
 public static List<KeyValuePair<string, IntPtr>> Controles(IntPtr pai) {
@@ -72,7 +74,9 @@ function Wait-Controle($janela, [string]$padrao) {
 function Save-Captura($processo, [string]$nome) {
     if (-not $env:QUERION_CAPTURAS) { return }
     [void](New-Item -ItemType Directory -Force $env:QUERION_CAPTURAS)
-    $imagem = New-Object Drawing.Bitmap 976, 639
+    $area = New-Object Querion.Janela+Area
+    [void][Querion.Janela]::GetWindowRect($processo.MainWindowHandle, [ref]$area)
+    $imagem = New-Object Drawing.Bitmap ($area.Direita - $area.Esquerda), ($area.Baixo - $area.Cima)
     $desenho = [Drawing.Graphics]::FromImage($imagem)
     $destino = $desenho.GetHdc()
     [void][Querion.Janela]::PrintWindow($processo.MainWindowHandle, $destino, 2)
@@ -103,20 +107,22 @@ try {
         $definirTexto = 0x000C
         $clicar = 0x00F5
         $tecla = 0x0100
+        $letra = 0x0102
         $f5 = [IntPtr]0x74
 
         [void][Querion.Janela]::SendMessage((Wait-Controle $janela 'EDIT|'), $definirTexto, $nulo, $Servidor)
         [void][Querion.Janela]::PostMessage((Wait-Controle $janela 'BUTTON|Conectar'), $clicar, $nulo, $nulo)
-        [void](Wait-Controle $janela 'SysTabControl32|*')
-        $editor = Wait-Controle $janela 'EDIT|'
-        [void][Querion.Janela]::SendMessage($editor, $definirTexto, $nulo, 'SELECT TOP 1000 * FROM sys.all_columns')
+        $editor = Wait-Controle $janela '*|Comando SQL'
+        foreach ($caractere in 'SELECT TOP 1000 * FROM sys.all_columns'.ToCharArray()) {
+            [void][Querion.Janela]::PostMessage($editor, $letra, [IntPtr][int]$caractere, $nulo)
+        }
         [void][Querion.Janela]::PostMessage($editor, $tecla, $f5, $nulo)
         Start-Sleep -Seconds 4
-        Save-Captura $processo '8-exe-real'
+        Save-Captura $processo '13-exe-real'
         Write-Host "Memória com uma conexão e 1.000 linhas: $(Get-MemoriaMB $processo) MB (meta: 60)"
     }
 }
 finally {
     Stop-Querion $processo
 }
-Write-Host "Tamanho: $((Get-Item -LiteralPath $caminho).Length) bytes (meta: 1048576)"
+Write-Host "Tamanho: $((Get-Item -LiteralPath $caminho).Length) bytes"

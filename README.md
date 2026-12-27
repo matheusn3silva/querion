@@ -2,13 +2,20 @@
 
 Cliente SQL portátil para Windows. É um único `.exe`, sem instalação, para consultar e corrigir dados em computadores que não têm SSMS nem SQL Developer.
 
-> **Em construção.** O programa já conecta ao SQL Server e consulta, mas ainda não altera dados: só executa `SELECT`.
+**[Baixar a versão mais recente](https://github.com/matheusn3silva/querion/releases/latest)**
 
-## O que a versão 1.0 vai fazer
+O arquivo ainda não tem assinatura digital, então o Windows pode avisar que o editor é desconhecido. Para conferir se ele é o original, compare o SHA-256 com o da página da versão:
+
+```powershell
+Get-FileHash .\Querion-SqlServer.exe
+```
+
+## O que ele faz
 
 - Conectar ao SQL Server com usuário do Windows ou do SQL Server.
 - Executar consultas em várias abas, cada uma com a própria conexão.
-- Alterar dados com confirmação: você vê quantas linhas mudaram antes de gravar.
+- Alterar dados com confirmação: você vê quantas linhas mudaram antes de gravar, e em 2 minutos sem resposta ele desfaz sozinho.
+- Avisar antes de um `UPDATE` ou `DELETE` sem `WHERE`, e bloquear `DROP`, `ALTER` e semelhantes.
 - Copiar resultados e exportar para CSV.
 
 O programa só se comunica com o banco que você indicar. Ele não coleta dados, não se atualiza sozinho e não pede administrador.
@@ -29,6 +36,7 @@ O programa fica em `src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.e
 ## Documentação
 
 - [Especificação](docs/especificacao.md): o que o programa faz
+- [Telas](docs/telas.md): aparência e comportamento
 - [Arquitetura](docs/arquitetura.md): tecnologia e motivos de cada decisão
 - [Fases](docs/fases.md): ordem de construção
 
