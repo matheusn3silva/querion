@@ -234,6 +234,12 @@ internal sealed class DatabaseSession : IDisposable
         return opened;
     }
 
+    /// <summary>Um USE no script troca o banco e não é desfeito com a transação.</summary>
+    private void UpdateDatabase(DbConnection open)
+    {
+        if (open.State == ConnectionState.Open) Database = open.Database;
+    }
+
     private static QueryNote? FindRefusal(ScriptPlan plan, PendingChange? change)
     {
         if (plan.Problem is { } problem) return problem;
@@ -311,11 +317,12 @@ internal sealed class DatabaseSession : IDisposable
             // Uma procedure pode alterar algo sem informar a contagem.
             changedNothing = plan.IsPredictable && runner.AffectedRows == 0 && ended.Id == started.Id;
             if (!ended.IsOpen || changedNothing) await provider.RollbackAsync(open, CancellationToken.None).ConfigureAwait(false);
-            Database = open.Database;
+            UpdateDatabase(open);
         }
         catch (Exception error)
         {
             await RollbackOrCloseAsync(open).ConfigureAwait(false);
+            UpdateDatabase(open);
             var safe = plan.IsPredictable
                 ? "A alteração foi desfeita. Nada foi gravado."
                 : "O Querion desfez o que ainda dava, mas uma procedure pode ter gravado algo antes. Confira com um SELECT.";

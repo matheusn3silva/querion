@@ -159,10 +159,10 @@ internal sealed class QueryView : Panel
         {
             case Keys.F5:
             case Keys.Control | Keys.Enter:
-                _ = ExecuteAsync();
+                execute.PerformClick();
                 return true;
             case Keys.Escape when IsRunning:
-                _ = StopAsync();
+                stop.PerformClick();
                 return true;
             default:
                 return base.ProcessCmdKey(ref msg, keyData);

@@ -54,7 +54,7 @@ O desenho de cada tela está em [telas.md](telas.md).
 - Cada aba tem a **própria conexão**. Transação ou tabela temporária de uma aba não aparece em outra.
 - É possível ter abas com o mesmo usuário ou com usuários e servidores diferentes ao mesmo tempo.
 - Cada conexão salva tem uma cor, exibida na aba e na barra inferior, para não confundir cliente A com cliente B.
-- A conexão só abre quando a aba executa algo. Depois de 10 minutos parada e sem transação, ela fecha; reabre sozinha no próximo comando.
+- A conexão só abre quando a aba executa algo. Depois de 10 minutos parada, sem transação e sem tabela temporária, ela fecha; reabre sozinha no próximo comando.
 - Fechar aba com transação aberta exige escolher entre confirmar e desfazer.
 
 ## Consultas
@@ -74,6 +74,7 @@ O desenho de cada tela está em [telas.md](telas.md).
 | `UPDATE` ou `DELETE` sem `WHERE` | Aviso forte **antes** de executar; depois, o fluxo normal |
 | `EXEC` de procedure | Avisa que não dá para prever o efeito; depois, o fluxo normal |
 | `DROP`, `TRUNCATE`, `ALTER`, `CREATE`, `GRANT` e semelhantes | Bloqueado na versão 1.0, exceto em tabela temporária (`#nome`) |
+| Qualquer comando que só atinge tabela temporária | Executa direto: não é dado do cliente |
 | Não reconhecido | Tratado como `EXEC` |
 
 Fluxo de confirmação:
@@ -91,6 +92,8 @@ Script que já controla transação passa pelo mesmo fluxo:
 - `COMMIT` sem um `BEGIN TRAN` antes dele no mesmo script é bloqueado, porque gravaria sem confirmação.
 - Alteração de dados depois de um `ROLLBACK` no mesmo script é bloqueada: o `ROLLBACK` encerra também a transação do programa, e o que vem depois seria gravado direto.
 - Se um lote separado por `GO` falhar, os seguintes não rodam, pelo mesmo motivo.
+- `BEGIN TRAN`, `COMMIT` ou `ROLLBACK` no mesmo lote que `WHILE` ou `GOTO` é bloqueado, porque não dá para contar quantas vezes ele vai rodar.
+- Se nenhuma linha mudou, o programa desfaz e avisa, sem pedir confirmação.
 
 Uma procedure com `COMMIT` próprio pode gravar antes da confirmação. O aviso de `EXEC` precisa dizer isso. Se a transação do programa não existir mais no fim da execução, mostre que os dados podem já ter sido gravados, em vez da faixa de confirmação.
 

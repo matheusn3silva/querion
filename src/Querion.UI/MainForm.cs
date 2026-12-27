@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using Querion.Core;
 using Querion.Core.Profiles;
@@ -46,7 +45,7 @@ internal sealed class MainForm : Form
         MinimumSize = new Size(Math.Min(Dpi.Px(640), area.Width), Math.Min(Dpi.Px(420), area.Height));
 
         strip.Selecting += index => Activate(tabs[index]);
-        strip.Closing += async index => await CloseTabAsync(tabs[index]);
+        strip.Closing += index => CloseTab(tabs[index]);
         strip.Adding += AddConnectionTab;
         idleCheck.Tick += (_, _) => tabs.ForEach(tab => tab.Query?.Session.CloseIfIdle(IdleLimit));
         idleCheck.Start();
@@ -73,7 +72,7 @@ internal sealed class MainForm : Form
         if (e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing || !tabs.Exists(tab => tab.IsPending)) return;
 
         e.Cancel = true;
-        _ = CloseProgramAsync();
+        CloseProgram();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -88,7 +87,7 @@ internal sealed class MainForm : Form
                 return true;
             case Keys.Control | Keys.W:
             case Keys.Control | Keys.F4:
-                _ = CloseTabAsync(active);
+                CloseTab(active);
                 return true;
             case Keys.Control | Keys.Tab:
                 ActivateNext(1);
@@ -150,7 +149,7 @@ internal sealed class MainForm : Form
     private void ActivateNext(int step) => Activate(tabs[(tabs.IndexOf(active) + step + tabs.Count) % tabs.Count]);
 
     /// <summary>Pergunta sobre cada aba com alteração pendente e, se todas se resolverem, fecha o programa.</summary>
-    private async Task CloseProgramAsync()
+    private async void CloseProgram()
     {
         if (isClosing) return;
         isClosing = true;
@@ -165,17 +164,17 @@ internal sealed class MainForm : Form
         if (canClose && !IsDisposed) Close();
     }
 
-    private async Task CloseTabAsync(WorkTab tab)
+    private async void CloseTab(WorkTab tab)
     {
         if (isClosing) return;
         isClosing = true;
         if (tab.IsPending) Activate(tab);
         var canClose = await tab.PrepareToCloseAsync();
         isClosing = false;
-        if (canClose && !IsDisposed) CloseTab(tab);
+        if (canClose && !IsDisposed) RemoveTab(tab);
     }
 
-    private void CloseTab(WorkTab tab)
+    private void RemoveTab(WorkTab tab)
     {
         var index = tabs.IndexOf(tab);
         tabs.Remove(tab);
