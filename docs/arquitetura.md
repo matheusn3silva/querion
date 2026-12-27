@@ -8,7 +8,8 @@
 | Plataforma | .NET Framework, alvo 4.6.2 |
 | Interface | Windows Forms |
 | Driver SQL Server | `System.Data.SqlClient`, que faz parte do Windows |
-| Compilação e release | GitHub Actions |
+| Compilação e release | SDK 10 do .NET e GitHub Actions |
+| Testes | MSTest (MIT). Não entra no `.exe` |
 | Licença | MIT, código aberto |
 | Assinatura | SignPath Foundation; ver "Assinatura" |
 
@@ -25,7 +26,7 @@ O .NET Framework já vem no Windows 10 (desde 1607), no 11 e no Server 2016 ou m
 | C++ | Não medido | Bem leve, mas erro de memória vira falha de segurança e o desenvolvimento é mais lento |
 | Electron | Não medido | Carrega um navegador inteiro |
 
-**O que aceitamos em troca:** o .NET Framework recebe correções de segurança, mas não novidades. O driver interno não garante o modo `Encrypt=Strict` do SQL Server 2022; confirme na fase 1 e, se um cliente exigir, avalie `Microsoft.Data.SqlClient`.
+**O que aceitamos em troca:** o .NET Framework recebe correções de segurança, mas não novidades. O driver do Windows não tem o modo `Encrypt=Strict` do SQL Server 2022 (confirmado na fase 1). Se um cliente exigir, avalie `Microsoft.Data.SqlClient`.
 
 **Por que alvo 4.6.2 se o suporte dela termina em 12/01/2027:** o alvo é a versão mínima, não a que roda. As versões 4.x se substituem no lugar, então em um Windows 11 o programa roda sobre a 4.8.1. O fim de suporte atinge o Server 2016 como um todo, na mesma data.
 
@@ -38,38 +39,46 @@ querion/
 ├── CLAUDE.md
 ├── Querion.sln
 ├── src/
-│   ├── Querion.Core/          lógica sem tela e sem banco específico
+│   ├── Querion.Core/          só código, sem projeto: lógica sem tela e sem banco específico
 │   │   ├── Sql/               leitor de SQL, separador de GO, classificador
 │   │   ├── Execution/         execução, cancelamento, transação, limite de linhas
 │   │   ├── Profiles/          conexões salvas e DPAPI
 │   │   └── IDatabaseProvider.cs
-│   ├── Querion.UI/            janelas, abas, editor, grade
+│   ├── Querion.UI/            só código, sem projeto: janelas, abas, editor, grade
 │   ├── Querion.SqlServer/     gera Querion-SqlServer.exe
 │   ├── Querion.Oracle/        fase 5
 │   └── Querion.Postgres/      fase 5
 ├── tests/
 │   ├── Querion.Core.Tests/
 │   └── Querion.SqlServer.Tests/   usa LocalDB, só em Windows
+├── scripts/                   verificação e medição do .exe
 ├── docs/
+│   └── releases/              texto de cada versão
 └── .github/workflows/
 ```
 
 **Um `.exe` por banco, um código comum.** É como uma linha de carros com o mesmo chassi e motores diferentes. `Core` e `UI` são o chassi; cada banco só implementa `IDatabaseProvider`: abrir conexão, regras do dialeto e tradução de erros. Sem isso, cada correção teria de ser feita três vezes.
 
-**Como sai um arquivo só:** `Core` e `UI` são compilados **dentro** de cada `.exe`, incluindo os fontes no projeto (`<Compile Include="..\Querion.Core\**\*.cs" />`), e não como DLL. Isso evita ferramentas de junção de DLL, que atrapalham com antivírus.
+**Como sai um arquivo só:** `Core` e `UI` são compilados **dentro** de cada `.exe`, incluindo os fontes no projeto (`<Compile Include="..\Querion.Core\**\*.cs" />`), e não como DLL. Isso evita ferramentas de junção de DLL, que atrapalham com antivírus. Por isso, `Core` e `UI` não têm `.csproj`: a pasta `obj` de um projeto entraria junto e quebraria a compilação.
 
 **Testes de lógica em Linux:** `Querion.Core.Tests` inclui os mesmos fontes e compila também para .NET moderno. O que depende do Windows (DPAPI) fica atrás de interface.
+
+**Testes em Windows:** `Querion.SqlServer.Tests` abre as telas de verdade e guarda capturas no GitHub Actions. O aviso de certificado é testado com um servidor falso, que confere se a senha foi enviada. Os testes com LocalDB são ignorados onde ele não existe, menos no GitHub, onde a falta dele é erro.
 
 ## Decisões técnicas
 
 - **Um leitor de SQL, três usos.** Um único analisador léxico próprio entende comentários, textos e identificadores entre colchetes. Ele alimenta o colorido do editor, a separação por `GO` e o classificador de comandos. Não use expressão regular para achar `WHERE`: `-- WHERE` em comentário enganaria a proteção.
+- **Como o classificador decide:** palavras como `DELETE` são reservadas, então, fora de colchetes, texto e comentário, só podem ser comando. O que ele não reconhece, ou o que o servidor poderia ler de outra forma, vira "não reconhecido".
 - **Casos obrigatórios do classificador:** comentário antes do comando, comentário aninhado, `WHERE` dentro de texto ou subconsulta, `WITH ... DELETE`, `SELECT ... INTO`, vários comandos no mesmo lote, `EXEC('...')`.
-- **Conexão:** `Pooling=false`, para que fechar a aba encerre a sessão no servidor. Defina `Application Name=Querion`, para o DBA identificar. Use `SqlCredential` para a senha.
+- **Conexão:** `Pooling=false`, para que fechar a aba encerre a sessão no servidor. Defina `Application Name=Querion`, para o DBA identificar. Use `SqlCredential` para a senha. `Encrypt=true` sempre, com uma exceção: o LocalDB, que roda dentro do próprio computador e não aceita criptografia. "Conectar mesmo assim" vale só para a sessão, não fica salvo.
+- **Cancelamento:** se o servidor não confirmar em 0,8 s, o programa abandona a conexão para liberar a tela, e a próxima execução abre outra.
+- **Limites de memória:** cada valor para em 1 MB (`SET TEXTSIZE`), com aviso, e cada execução para em 100 MB ou 100 resultados.
+- **Limite de linhas:** ao atingir o limite, a leitura é cancelada, e isso interrompe também o resto do lote. **Na fase 3, isso não pode acontecer em lote com alteração de dados:** leia até o fim, sem guardar as linhas.
 - **Leitura:** `SqlDataReader` assíncrono, com `DataGridView` em modo virtual e buffer duplo. Nunca use `DataTable.Load` no resultado inteiro.
 - **Escrita:** `SET XACT_ABORT ON` dentro da transação do programa.
-- **Editor:** começar por um teste com `FastColoredTextBox` (C# puro, incluído como fonte; confirmar a licença antes). Evite `ScintillaNET`: ele precisa de DLL nativa. O `RichTextBox` comum estraga o desfazer quando colore o texto.
+- **Editor:** decidir no início da fase 2 entre um editor próprio e o `FastColoredTextBox`. Ele é C# puro, mas a licença é LGPLv3, mais exigente que a MIT, são cerca de 700 KB de código-fonte e a SignPath pede que a equipe mantenha todo o código que assina. Evite `ScintillaNET`: ele precisa de DLL nativa. O `RichTextBox` comum estraga o desfazer quando colore o texto.
 - **Início:** se o .NET Framework instalado for menor que 4.6.2, mostrar mensagem clara em vez de quebrar.
-- **Projeto:** formato SDK (`Microsoft.NET.Sdk`, `net462`), com `GenerateSupportedRuntime` e `AutoGenerateBindingRedirects` em `false`, para não gerar `.config` ao lado do `.exe`. Referencie `System.Windows.Forms` com `<Reference>`, em vez de `UseWindowsForms`. Essa combinação foi testada e compila em Linux com o SDK 8. Manifesto com `asInvoker` e suporte a DPI.
+- **Projeto:** formato SDK (`Microsoft.NET.Sdk`, `net462`), com `GenerateSupportedRuntime` e `AutoGenerateBindingRedirects` em `false`, para não gerar `.config` ao lado do `.exe`. Referencie `System.Windows.Forms` com `<Reference>`, em vez de `UseWindowsForms`. Essa combinação foi testada e compila em Linux com o SDK 8; o projeto usa o SDK 10, porque o suporte do 8 acabou em 10/11/2026. Manifesto com `asInvoker` e suporte a DPI.
 - **Conexões salvas:** `%APPDATA%\Querion\conexoes.json`, com a senha protegida por DPAPI (`CurrentUser`).
 
 ## Assinatura
@@ -86,7 +95,7 @@ A linguagem não evita o aviso do Windows. São três camadas:
 
 | Caminho | Custo | Situação |
 |---|---|---|
-| SignPath Foundation | Grátis | **Primeira tentativa.** Exige código aberto com licença OSI e sem componente proprietário. O editor exibido é "SignPath Foundation" |
+| SignPath Foundation | Grátis | **Primeira tentativa, sem contar com ela.** Exige código aberto com licença OSI e sem componente proprietário. Para executáveis, exige também "reputação verificável", que um projeto novo não tem. O editor exibido é "SignPath Foundation" |
 | Certum Open Source, na nuvem | € 49 por ano, mais impostos | **Plano B.** Sai como "Open Source Developer" e o seu nome. Confirmar emissão para o Brasil e automação no GitHub Actions |
 | Certificado OV | US$ 150 a 300 por ano | Se quiser o nome da empresa como editor |
 | Azure Artifact Signing | US$ 10 por mês | Não atende o Brasil hoje |
@@ -96,6 +105,14 @@ A linguagem não evita o aviso do Windows. São três camadas:
 Assine toda versão com a mesma identidade e não altere o arquivo depois. Lance versões estáveis e espaçadas: arquivo novo precisa reconquistar confiança.
 
 Fontes: [reputação no SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation), [opções de assinatura](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options), [países do Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart), [termos da SignPath Foundation](https://signpath.org/terms), [Certum](https://shop.certum.eu/open-source-code-signing-on-simplysign.html).
+
+## Como publicar uma versão
+
+1. Escreva o texto em `docs/releases/<tag>.md`, no modelo do `CLAUDE.md`, sem a linha do SHA-256. O fluxo acrescenta essa linha.
+2. Depois do teste do dono, leve a `develop` para a `main` por pull request.
+3. Crie a tag no commit da `main` e envie. O GitHub Actions compila, verifica e publica. Versões 0.x saem como pré-lançamento.
+
+Mudar o fluxo de release em um pull request roda um ensaio, que faz tudo menos publicar.
 
 ## Riscos já conhecidos para Oracle e PostgreSQL
 
