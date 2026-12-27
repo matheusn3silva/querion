@@ -62,7 +62,7 @@ jobs:
       - name: Testar
         run: |
           timeout 300 sh -c 'until docker exec oracle healthcheck.sh; do sleep 2; done'
-          dotnet test tests/Querion.Oracle.Tests -c Release --no-build --logger "console;verbosity=detailed"
+          dotnet test tests/Querion.Oracle.Tests -c Release --no-build --logger "console;verbosity=detailed" -- MSTest.TestTimeout=60000
 
       - name: Mostrar o registro do servidor
         if: failure()

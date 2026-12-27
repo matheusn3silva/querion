@@ -59,6 +59,7 @@ internal static class OraCapabilities
         result[VersionIndex] = version;
         result[8] = 1;                          // o servidor converte os tipos das colunas
         result[EndOfCallIndex] = 0x01 | 0x08 | 0x20;  // situação da transação no fim de cada resposta
+        result[SequenceIndex] = 0x10 | 0x80;    // número de sequência no fim de cada resposta
         result[17] = 3;
         result[18] = 7;
         result[19] = 3;
@@ -77,6 +78,7 @@ internal static class OraCapabilities
     /// <summary>O servidor informa a situação da transação no fim de cada resposta.</summary>
     public static bool SendsStatus(byte[] server) => Has(server, EndOfCallIndex, 0x01);
 
+    /// <summary>O número só vem porque o programa também disse que o conhece.</summary>
     public static bool SendsSequence(byte[] server) => Has(server, SequenceIndex, 0x01);
 
     public static bool HasLongPieces(byte[] server) => Has(server, PiecesIndex, 0x20);

@@ -27,6 +27,8 @@ internal sealed class DatabaseSession : IDisposable
 
     private readonly IDatabaseProvider provider;
     private readonly object gate = new();
+    private readonly HashSet<string> settingsInUse = new(StringComparer.Ordinal);
+    private readonly HashSet<string> lostSettings = new(StringComparer.Ordinal);
     private DbConnection? connection;
     private QueryRun? current;
     private Task changingDatabase = Task.CompletedTask;
@@ -34,8 +36,6 @@ internal sealed class DatabaseSession : IDisposable
     private volatile PendingChange? pending;
     private Timer? undoTimer;
     private bool hasTemporaryTables;
-    private bool hasChosenPath;
-    private bool hasLostPath;
     private volatile bool disposed;
 
     private DatabaseSession(
@@ -121,14 +121,14 @@ internal sealed class DatabaseSession : IDisposable
 
     /// <summary>
     /// Fecha a conexão parada há mais tempo que o limite. A próxima execução reconecta. Não fecha se isso
-    /// perder uma alteração pendente, uma tabela temporária ou um SET search_path.
+    /// perder uma alteração pendente, uma tabela temporária ou um ajuste da conexão.
     /// </summary>
     public void CloseIfIdle(TimeSpan limit)
     {
         lock (gate)
         {
             if (current?.Completion.IsCompleted == false || !changingDatabase.IsCompleted) return;
-            if (pending is not null || hasTemporaryTables || hasChosenPath) return;
+            if (pending is not null || hasTemporaryTables || settingsInUse.Count > 0) return;
             if (DateTime.UtcNow - lastUse >= limit) CloseConnection();
         }
     }
@@ -195,7 +195,12 @@ internal sealed class DatabaseSession : IDisposable
             {
                 var open = await EnsureOpenAsync(token).ConfigureAwait(false);
                 await provider.ChangeDatabaseAsync(open, database, token).ConfigureAwait(false);
-                hasChosenPath = hasLostPath = false;
+                lock (gate)
+                {
+                    settingsInUse.Clear();
+                    lostSettings.Clear();
+                }
+
                 Database = open.Database;
                 lastUse = DateTime.UtcNow;
             });
@@ -219,8 +224,11 @@ internal sealed class DatabaseSession : IDisposable
     {
         var closing = Interlocked.Exchange(ref connection, null);
         hasTemporaryTables = false;
-        hasLostPath |= hasChosenPath;
-        hasChosenPath = false;
+        lock (gate)
+        {
+            lostSettings.UnionWith(settingsInUse);
+            settingsInUse.Clear();
+        }
 
         // Fechar pode esperar pela rede.
         if (closing is not null) _ = Task.Run(closing.Dispose);
@@ -248,15 +256,25 @@ internal sealed class DatabaseSession : IDisposable
     }
 
     /// <summary>
-    /// A conexão caiu depois de um SET search_path. Na conexão nova, o mesmo nome pode ser de outra tabela, então o
-    /// primeiro script não roda.
+    /// Um ajuste que se perdeu porque a conexão caiu, ou nulo. Na conexão nova, o mesmo nome pode ser de outra tabela, e a
+    /// mesma data pode ser outro dia, então o primeiro script não roda.
     /// </summary>
-    private async Task<bool> HasLostPathAsync(QueryRun run, ScriptPlan plan)
+    private async Task<string?> FindLostSettingAsync(QueryRun run, ScriptPlan plan)
     {
         await EnsureOpenAsync(run.Token).ConfigureAwait(false);
-        var isLost = hasLostPath && !plan.ChoosesPath;
-        hasLostPath = false;
-        return isLost;
+        lock (gate)
+        {
+            lostSettings.ExceptWith(plan.SessionSettings);
+            var lost = lostSettings.Count == 0 ? null : string.Join(" e o ", lostSettings);
+            lostSettings.Clear();
+            return lost;
+        }
+    }
+
+    private void RememberSettings(ScriptPlan plan)
+    {
+        if (plan.UsesTemporary) hasTemporaryTables = true;
+        lock (gate) settingsInUse.UnionWith(plan.SessionSettings);
     }
 
     /// <summary>Um USE no script troca o banco e não é desfeito com a transação.</summary>
@@ -288,7 +306,7 @@ internal sealed class DatabaseSession : IDisposable
         try
         {
             if (change is not null) await CheckAsync(run, plan, rowLimit, change).ConfigureAwait(false);
-            else if (await HasLostPathAsync(run, plan).ConfigureAwait(false)) run.Finish(QueryOutcome.Blocked, DescribeLostPath());
+            else if (await FindLostSettingAsync(run, plan).ConfigureAwait(false) is { } lost) run.Finish(QueryOutcome.Blocked, DescribeLost(lost));
             else if (plan.Mode == ScriptMode.Transaction) await ChangeAsync(run, plan, rowLimit).ConfigureAwait(false);
             else await ReadAsync(run, plan, rowLimit).ConfigureAwait(false);
         }
@@ -309,8 +327,7 @@ internal sealed class DatabaseSession : IDisposable
     private async Task ReadAsync(QueryRun run, ScriptPlan plan, int rowLimit)
     {
         var open = await EnsureOpenAsync(run.Token).ConfigureAwait(false);
-        if (plan.UsesTemporary) hasTemporaryTables = true;
-        if (plan.ChoosesPath) hasChosenPath = true;
+        RememberSettings(plan);
         var runner = new ScriptRunner(run, open, plan, rowLimit);
         Exception? failure = null;
         try
@@ -333,8 +350,7 @@ internal sealed class DatabaseSession : IDisposable
     private async Task ChangeAsync(QueryRun run, ScriptPlan plan, int rowLimit)
     {
         var open = await EnsureOpenAsync(run.Token).ConfigureAwait(false);
-        if (plan.UsesTemporary) hasTemporaryTables = true;
-        if (plan.ChoosesPath) hasChosenPath = true;
+        RememberSettings(plan);
         var runner = new ScriptRunner(run, open, plan, rowLimit);
         var place = plan.DescribeDatabases(Database);
         TransactionState started;
@@ -569,9 +585,9 @@ internal sealed class DatabaseSession : IDisposable
             : new QueryNote(title, advice, isProblem: false);
     }
 
-    private static QueryNote DescribeLostPath() => new(
-        "O SET search_path não vale mais",
-        "A conexão caiu e foi refeita, e o servidor voltou a procurar as tabelas no lugar padrão. Execute o SET search_path de novo. "
+    private static QueryNote DescribeLost(string settings) => new(
+        $"O {settings} não vale mais",
+        "A conexão caiu e foi refeita, e o servidor voltou ao padrão dele. Execute esse comando de novo antes de continuar. "
             + "Nada deste script foi executado.");
 
     private static QueryNote DescribeClosedTransaction(ScriptPlan plan) => plan is { RollsBack: true, IsPredictable: true }

@@ -45,6 +45,7 @@ internal sealed class ScriptPlan
     private readonly HashSet<string> tables = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<RiskyStatement> withoutWhere = [];
     private readonly List<string?> databases = [];
+    private readonly HashSet<string> sessionSettings = new(StringComparer.Ordinal);
     private readonly SqlDialect dialect;
     private readonly int firstLine;
     private bool wasAuthorized;
@@ -117,11 +118,15 @@ internal sealed class ScriptPlan
     /// <summary>Cria ou usa tabela temporária, que some quando a conexão fecha.</summary>
     public bool UsesTemporary { get; private set; }
 
-    /// <summary>Muda onde os próximos comandos procuram as tabelas: USE ou SET search_path.</summary>
+    /// <summary>
+    /// Muda onde os próximos comandos procuram as tabelas ou como leem os valores: USE, SET search_path ou ALTER SESSION.
+    /// </summary>
     public bool ChangesDatabase { get; private set; }
 
-    /// <summary>Tem SET search_path. Como a tabela temporária, ele só vale enquanto a conexão durar.</summary>
-    public bool ChoosesPath { get; private set; }
+    /// <summary>
+    /// Ajustes da conexão, como "SET search_path". Como a tabela temporária, só valem enquanto ela durar.
+    /// </summary>
+    public IReadOnlyCollection<string> SessionSettings => sessionSettings;
 
     /// <summary>Pode alterar dados em mais de um banco.</summary>
     public bool HasManyDatabases => databases.Count > 1;
@@ -290,16 +295,20 @@ internal sealed class ScriptPlan
                 return;
             case SqlStatementKind.Setup:
                 if (statement.Command == "USE") RegisterUse(batch, statement.Name, hasSelectBefore);
-                if (statement.Command == "SET search_path") ChangesDatabase = ChoosesPath = true;
+                if (statement.Command == "SET search_path" || statement.Command.StartsWith("ALTER SESSION", StringComparison.Ordinal))
+                {
+                    ChangesDatabase = true;
+                    sessionSettings.Add(statement.Command);
+                }
+
                 return;
             case SqlStatementKind.Temporary:
                 UsesTemporary = true;
                 if (Mode == ScriptMode.ReadOnly) Mode = ScriptMode.Direct;
                 return;
             case SqlStatementKind.DataChange:
-                var table = statement.Name ?? "?";
-                firstTable ??= table;
-                tables.Add(table);
+                firstTable ??= statement.Name;
+                tables.Add(statement.Name ?? "?");
                 hidesRows |= statement.HidesRows;
                 AddDatabase(statement.Database ?? databaseInUse);
                 if (statement.MissingWhere) withoutWhere.Add(new RiskyStatement(statement.Command, statement.Name, LineOf(batch, statement)));

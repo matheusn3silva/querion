@@ -16,7 +16,14 @@ public sealed class DriverTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestInitialize]
-    public void Require() => TestServer.Require();
+    public void Start()
+    {
+        TestServer.Require();
+        TestServer.StartRelay();
+    }
+
+    [TestCleanup]
+    public void Stop() => TestServer.StopRelay(TestContext);
 
     [TestMethod]
     public void Entra_e_consulta()
