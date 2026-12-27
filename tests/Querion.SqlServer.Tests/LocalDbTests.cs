@@ -7,6 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Querion.Core;
 using Querion.Core.Execution;
 using Querion.Core.Sql;
+using Querion.Tests.Screens;
 
 namespace Querion.SqlServer.Tests;
 
@@ -115,7 +116,7 @@ public sealed class LocalDbTests
         using var session = await ConnectAsync();
         for (var i = 0; i < 2; i++)
         {
-            var plan = ScriptPlan.Create("USE tempdb\nPRINT 'olá'", 1);
+            var plan = TSqlDialect.Instance.CreatePlan("USE tempdb\nPRINT 'olá'", 1);
             plan.Authorize();
             var run = session.Start(plan, 1000);
             await run.Completion;
@@ -187,7 +188,7 @@ public sealed class LocalDbTests
         return run;
     }
 
-    private static QueryRun Start(DatabaseSession session, string script) => session.Start(ScriptPlan.Create(script, 1), 1000);
+    private static QueryRun Start(DatabaseSession session, string script) => session.Start(TSqlDialect.Instance.CreatePlan(script, 1), 1000);
 
     private static async Task<object?> ReadScalarAsync(DatabaseSession session, string sql) =>
         (await RunAsync(session, sql)).Results[0].GetValue(0, 0);

@@ -43,7 +43,7 @@ internal sealed class ConnectionView : Panel
     private readonly FieldBox database = new("Banco");
     private readonly Label authenticationLabel = CreateLabel("Entrar com");
     private readonly RadioButton windowsAccount = new() { AutoSize = true, Checked = true, Text = "Usuário do Windows" };
-    private readonly RadioButton databaseAccount = new() { AutoSize = true, Text = "Usuário do SQL Server" };
+    private readonly RadioButton databaseAccount = new() { AutoSize = true };
     private readonly Label userLabel = CreateLabel("Usuário");
     private readonly FieldBox user = new("Usuário");
     private readonly Label passwordLabel = CreateLabel("Senha");
@@ -66,7 +66,7 @@ internal sealed class ConnectionView : Panel
     private readonly NoticePanel notice;
     private readonly Label errorTitle = new() { AutoSize = true, Font = Theme.Fonts.Title, ForeColor = Theme.Danger };
     private readonly Label errorAdvice = new() { AutoSize = true };
-    private readonly Label originalLabel = CreateHint("Mensagem original do SQL Server");
+    private readonly Label originalLabel = CreateHint("");
     private readonly TextBox original = new()
     {
         AccessibleName = "Mensagem original",
@@ -96,6 +96,16 @@ internal sealed class ConnectionView : Panel
         Font = Theme.Fonts.Interface;
         ForeColor = Theme.Text;
 
+        var product = provider.Product;
+        databaseAccount.Text = $"Usuário do {product.Name}";
+        originalLabel.Text = $"Mensagem original do {product.Name}";
+        server.Hint = product.ServerHint;
+        if (!product.AcceptsWindowsAccount)
+        {
+            databaseAccount.Checked = true;
+            authenticationLabel.Visible = windowsAccount.Visible = databaseAccount.Visible = false;
+        }
+
         password.Box.UseSystemPasswordChar = true;
         saveConnection.CheckedChanged += (_, _) => OnSaveConnectionChanged();
         savePassword.CheckedChanged += (_, _) => OnSavePasswordChanged();
@@ -104,7 +114,8 @@ internal sealed class ConnectionView : Panel
         remove.Click += (_, _) => RemoveCurrent();
         cancelConnecting.Click += (_, _) => connecting?.Cancel();
         cancelNotice.Click += (_, _) => DismissNotice();
-        connectAnyway.Click += async (_, _) => await OpenAsync(unconfirmed!.TrustingAnyCertificate());
+        connectAnyway.Click += async (_, _) => await OpenAsync(
+            error!.Kind == DatabaseErrorKind.Unencrypted ? unconfirmed!.AllowingUnencrypted() : unconfirmed!.TrustingAnyCertificate());
         list.SelectedIndexChanged += (_, _) => FillFromList();
         list.DoubleClick += async (_, _) => await ConnectAsync();
         store.Changed += RefreshList;
@@ -225,7 +236,7 @@ internal sealed class ConnectionView : Panel
         database.Box.Text = saved?.Database ?? "";
         user.Box.Text = saved?.User ?? "";
         password.Box.Clear();
-        (saved is { User: not null } ? databaseAccount : windowsAccount).Checked = true;
+        (saved is { User: not null } || !provider.Product.AcceptsWindowsAccount ? databaseAccount : windowsAccount).Checked = true;
         saveConnection.Checked = saved is not null;
         savePassword.Checked = saved?.ProtectedPassword is not null;
         name.Box.Text = saved?.Name ?? "";
@@ -349,7 +360,7 @@ internal sealed class ConnectionView : Panel
 
         if (session is null)
         {
-            if (failure?.Kind == DatabaseErrorKind.UntrustedCertificate) unconfirmed = settings;
+            if (failure?.Kind is DatabaseErrorKind.UntrustedCertificate or DatabaseErrorKind.Unencrypted) unconfirmed = settings;
             error = failure;
             RefreshForm();
             if (unconfirmed is not null) cancelNotice.Focus();
@@ -464,11 +475,14 @@ internal sealed class ConnectionView : Panel
         server.SetBounds(left, y, half, Dpi.Px(30));
         database.SetBounds(second, y, half, Dpi.Px(30));
         y += Dpi.Px(46);
-        authenticationLabel.Location = new Point(label, y);
-        y += Dpi.Px(23);
-        windowsAccount.Location = new Point(left, y);
-        databaseAccount.Location = new Point(windowsAccount.Right + Dpi.Px(16), y);
-        y += Dpi.Px(35);
+        if (provider.Product.AcceptsWindowsAccount)
+        {
+            authenticationLabel.Location = new Point(label, y);
+            y += Dpi.Px(23);
+            windowsAccount.Location = new Point(left, y);
+            databaseAccount.Location = new Point(windowsAccount.Right + Dpi.Px(16), y);
+            y += Dpi.Px(35);
+        }
 
         if (user.Visible)
         {

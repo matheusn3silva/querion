@@ -35,19 +35,29 @@ jobs:
         run: dotnet build -c Release "-p:Version=$env:VERSAO"
 
       - name: Ligar o LocalDB
-        run: sqllocaldb start MSSQLLocalDB
+        run: ./scripts/ligar-localdb.ps1
+
+      - name: Ligar o PostgreSQL
+        run: ./scripts/ligar-postgres.ps1
 
       - name: Testar
         run: |
           dotnet test tests/Querion.Core.Tests -c Release --no-build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet test tests/Querion.SqlServer.Tests -c Release --no-build --logger "console;verbosity=detailed"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test tests/Querion.Postgres.Tests -c Release --no-build --logger "console;verbosity=detailed"
 
-      - name: Verificar o .exe
-        run: ./scripts/verificar-exe.ps1 -Pasta src/Querion.SqlServer/bin/Release/net462 -Versao $env:VERSAO
+      - name: Verificar cada .exe
+        run: |
+          ./scripts/verificar-exe.ps1 -Pasta src/Querion.SqlServer/bin/Release/net462 -Versao $env:VERSAO
+          ./scripts/verificar-exe.ps1 -Pasta src/Querion.Postgres/bin/Release/net462 -Versao $env:VERSAO
 
       - name: Medir abertura, memória e uso com um banco
-        run: ./scripts/medir.ps1 -Exe src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe -Servidor '(localdb)\MSSQLLocalDB'
+        run: |
+          ./scripts/medir.ps1 -Exe src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe -Servidor '(localdb)\MSSQLLocalDB'
+          ./scripts/medir.ps1 -Exe src/Querion.Postgres/bin/Release/net462/Querion-PostgreSQL.exe -Servidor $env:QUERION_POSTGRES `
+            -Usuario postgres -Consulta 'SELECT * FROM pg_attribute LIMIT 1000' -Captura 'pg-9-exe-real'
 
       - name: Guardar as capturas de tela
         if: always()
@@ -57,10 +67,17 @@ jobs:
           path: capturas
           if-no-files-found: warn
 
-      - name: Guardar o .exe
+      - name: Guardar o .exe do SQL Server
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Guardar o .exe do PostgreSQL
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: src/Querion.Postgres/bin/Release/net462/Querion-PostgreSQL.exe
           archive: false
           if-no-files-found: error
 
@@ -78,16 +95,55 @@ jobs:
         run: dotnet build -c Release
 
       - name: Ligar o LocalDB
-        run: |
-          sqllocaldb start MSSQLLocalDB
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          sqllocaldb info MSSQLLocalDB
+        run: ./scripts/ligar-localdb.ps1
+
+      - name: Ligar o PostgreSQL
+        run: ./scripts/ligar-postgres.ps1
 
       - name: Testar telas e banco
-        run: dotnet test tests/Querion.SqlServer.Tests -c Release --no-build --logger "console;verbosity=detailed"
+        run: |
+          dotnet test tests/Querion.SqlServer.Tests -c Release --no-build --logger "console;verbosity=detailed"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test tests/Querion.Postgres.Tests -c Release -f net472 --no-build --logger "console;verbosity=detailed"
 
-      - name: Verificar o .exe
-        run: ./scripts/verificar-exe.ps1 -Pasta src/Querion.SqlServer/bin/Release/net462
+      - name: Verificar cada .exe
+        run: |
+          ./scripts/verificar-exe.ps1 -Pasta src/Querion.SqlServer/bin/Release/net462
+          ./scripts/verificar-exe.ps1 -Pasta src/Querion.Postgres/bin/Release/net462
 
       - name: Medir abertura, memória e uso com um banco
-        run: ./scripts/medir.ps1 -Exe src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe -Servidor '(localdb)\MSSQLLocalDB'
+        run: |
+          ./scripts/medir.ps1 -Exe src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe -Servidor '(localdb)\MSSQLLocalDB'
+          ./scripts/medir.ps1 -Exe src/Querion.Postgres/bin/Release/net462/Querion-PostgreSQL.exe -Servidor $env:QUERION_POSTGRES `
+            -Usuario postgres -Consulta 'SELECT * FROM pg_attribute LIMIT 1000'
+
+  # Da versão mais antiga que ainda aparece em clientes até a mais nova. Aqui não há telas, só a conversa com o banco.
+  postgres:
+    name: PostgreSQL ${{ matrix.versao }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        versao: ['9.6', '10', '12', '15', '18']
+    env:
+      QUERION_POSTGRES: 127.0.0.1:5432
+      QUERION_POSTGRES_SENHA: exemplo
+      VERSAO_POSTGRES: ${{ matrix.versao }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ligar o PostgreSQL
+        run: |
+          docker run -d --name postgres -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD="$QUERION_POSTGRES_SENHA" \
+            -e POSTGRES_HOST_AUTH_METHOD=md5 "postgres:$VERSAO_POSTGRES-alpine"
+
+      - name: Compilar
+        run: dotnet build tests/Querion.Postgres.Tests -c Release
+
+      - name: Testar
+        run: |
+          timeout 60 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1; do sleep 1; done'
+          dotnet test tests/Querion.Postgres.Tests -c Release --no-build --logger "console;verbosity=normal"

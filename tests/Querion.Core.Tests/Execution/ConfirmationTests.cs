@@ -370,7 +370,7 @@ public sealed class ConfirmationTests
     {
         database.Execute = (_, _) => Task.FromResult<DbDataReader>(new FakeReader(FakeDatabase.Table(50), 50));
         using var session = await ConnectAsync();
-        var run = session.Start(ScriptPlan.Create("UPDATE Pedidos SET a = 1 OUTPUT inserted.* WHERE Id > 1", 1), rowLimit: 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("UPDATE Pedidos SET a = 1 OUTPUT inserted.* WHERE Id > 1", 1), rowLimit: 10);
         await run.Completion;
         Assert.AreEqual(10, run.Results[0].RowCount);
         Assert.IsTrue(run.Results[0].IsPartial);
@@ -454,11 +454,11 @@ public sealed class ConfirmationTests
         Assert.AreEqual("Financeiro", session.Database);
     }
 
-    private static QueryRun Start(DatabaseSession session, string script) => session.Start(ScriptPlan.Create(script, 1), 1000);
+    private static QueryRun Start(DatabaseSession session, string script) => session.Start(TSqlDialect.Instance.CreatePlan(script, 1), 1000);
 
     private static QueryRun StartAuthorized(DatabaseSession session, string script)
     {
-        var plan = ScriptPlan.Create(script, 1);
+        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
         plan.Authorize();
         return session.Start(plan, 1000);
     }

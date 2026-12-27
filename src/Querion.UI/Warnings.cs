@@ -27,11 +27,11 @@ internal static class Warnings
         var titles = new List<string>();
         var body = new List<string>();
         if (plan.WithoutWhere.Count > 0) DescribeWithoutWhere(plan.WithoutWhere, place, titles, body);
-        if (plan.Unpredictable is { } unknown) DescribeUnpredictable(unknown, place, titles, body);
+        if (plan.Unpredictable is { } unknown) DescribeUnpredictable(unknown, place, plan.MayCommitAlone, titles, body);
 
-        var note = plan.IsPredictable
-            ? "Depois de executar, você ainda poderá desfazer."
-            : "Depois de executar, você poderá desfazer o que ainda não estiver gravado.";
+        var note = plan.MayCommitAlone
+            ? "Depois de executar, você poderá desfazer o que ainda não estiver gravado."
+            : "Depois de executar, você ainda poderá desfazer.";
         var risky = plan.WithoutWhere.Count > 0
             ? new FlatButton("Executar em todas as linhas", ButtonKind.Danger)
             : new FlatButton("Executar mesmo assim");
@@ -84,12 +84,14 @@ internal static class Warnings
         body.Add($"Ele pode {action} **todas as linhas**{table}, {place}.");
     }
 
-    private static void DescribeUnpredictable(RiskyStatement statement, string place, List<string> titles, List<string> body)
+    private static void DescribeUnpredictable(
+        RiskyStatement statement, string place, bool mayCommitAlone, List<string> titles, List<string> body)
     {
-        if (statement.Command.StartsWith("EXEC", StringComparison.OrdinalIgnoreCase))
+        var command = statement.Command.ToUpperInvariant();
+        if (command is "CALL" or "DO" || command.StartsWith("EXEC", StringComparison.Ordinal))
         {
             titles.Add($"Não dá para prever o efeito deste {statement.Command}");
-            body.Add($"Uma procedure pode alterar qualquer dado que o seu usuário alcança, {place}.");
+            body.Add($"{(command == "DO" ? "Esse código" : "Uma procedure")} pode alterar qualquer dado que o seu usuário alcança, {place}.");
         }
         else
         {
@@ -97,6 +99,6 @@ internal static class Warnings
             body.Add($"Por segurança, o script da linha {statement.Line} em diante é tratado como se pudesse alterar dados, {place}.");
         }
 
-        body.Add("Se houver um COMMIT nesse código, parte pode ser gravada **antes** da sua confirmação.");
+        if (mayCommitAlone) body.Add("Se houver um COMMIT nesse código, parte pode ser gravada **antes** da sua confirmação.");
     }
 }

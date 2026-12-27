@@ -8,6 +8,7 @@
 | Plataforma | .NET Framework, alvo 4.6.2 |
 | Interface | Windows Forms |
 | Driver SQL Server | `System.Data.SqlClient`, que faz parte do Windows |
+| Driver PostgreSQL | Próprio, sem dependência; ver "PostgreSQL" |
 | Compilação e release | SDK 10 do .NET e GitHub Actions |
 | Testes | MSTest (MIT). Não entra no `.exe` |
 | Licença | MIT, código aberto |
@@ -47,11 +48,13 @@ querion/
 │   │   └── IDatabaseProvider.cs
 │   ├── Querion.UI/            só código, sem projeto: janelas, abas, editor, grade
 │   ├── Querion.SqlServer/     gera Querion-SqlServer.exe
-│   ├── Querion.Oracle/        fase 5
-│   └── Querion.Postgres/      fase 5
+│   └── Querion.Postgres/      gera Querion-PostgreSQL.exe
+│       ├── Sql/               leitor e classificador do PostgreSQL
+│       └── Protocol/          driver: rede, login, mensagens e valores
 ├── tests/
 │   ├── Querion.Core.Tests/
-│   └── Querion.SqlServer.Tests/   usa LocalDB, só em Windows
+│   ├── Querion.SqlServer.Tests/   usa LocalDB, só em Windows
+│   └── Querion.Postgres.Tests/    usa um PostgreSQL de verdade
 ├── assets/                    ícone
 ├── scripts/                   verificação e medição do .exe
 ├── docs/
@@ -59,13 +62,15 @@ querion/
 └── .github/workflows/
 ```
 
-**Um `.exe` por banco, um código comum.** É como uma linha de carros com o mesmo chassi e motores diferentes. `Core` e `UI` são o chassi; cada banco só implementa `IDatabaseProvider`: abrir conexão, regras do dialeto e tradução de erros. Sem isso, cada correção teria de ser feita três vezes.
+**Um `.exe` por banco, um código comum.** É como uma linha de carros com o mesmo chassi e motores diferentes. `Core` e `UI` são o chassi. Cada banco implementa duas peças: `SqlDialect`, que lê o script e diz o que cada comando faz, e `IDatabaseProvider`, que abre a conexão, cuida da transação e explica os erros. Sem isso, cada correção teria de ser feita uma vez por banco.
 
 **Como sai um arquivo só:** `Core` e `UI` são compilados **dentro** de cada `.exe`, incluindo os fontes no projeto (`<Compile Include="..\Querion.Core\**\*.cs" />`), e não como DLL. Isso evita ferramentas de junção de DLL, que atrapalham com antivírus. Por isso, `Core` e `UI` não têm `.csproj`: a pasta `obj` de um projeto entraria junto e quebraria a compilação.
 
 **Testes de lógica em Linux:** `Querion.Core.Tests` inclui os mesmos fontes e compila também para .NET moderno. O que depende do Windows (DPAPI) fica atrás de interface.
 
 **Testes em Windows:** `Querion.SqlServer.Tests` abre as telas de verdade e guarda capturas no GitHub Actions. O aviso de certificado é testado com um servidor falso, que confere se a senha foi enviada. Os testes com LocalDB são ignorados onde ele não existe, menos no GitHub, onde a falta dele é erro.
+
+**Testes com PostgreSQL:** `Querion.Postgres.Tests` usa o servidor indicado em `QUERION_POSTGRES` (`servidor:porta`) e `QUERION_POSTGRES_SENHA`, com o usuário `postgres`. No Windows, testa também as telas. O GitHub Actions roda as versões 9.6, 10, 12, 15 e 18 em Linux, e as que já vêm nas máquinas Windows. Use um servidor descartável: os testes criam e apagam tabelas, usuários e um banco.
 
 ## Decisões técnicas
 
@@ -149,23 +154,54 @@ O que foi conferido antes da versão 1.0, e os limites que ficam:
 - **Leitura do script:** um teste compara o programa com um SQL Server de verdade, caractere por caractere, para garantir que o servidor não enxergue um comando que o programa não viu.
 - **Senha:** fica em `SecureString` e fora da string de conexão. O campo de senha do Windows Forms ainda cria um texto comum na memória por um instante; não há como evitar.
 - **CSV:** os valores saem como estão no banco. Um texto que começa com `=` pode ser lido como fórmula pelo Excel, como acontece com o CSV de qualquer ferramenta. Trocar o valor evitaria isso, mas estragaria o dado para quem vai importá-lo.
-- **Procedure:** o que ela grava por conta própria não dá para impedir, só avisar antes e perceber depois.
+- **Procedure, no SQL Server:** o que ela grava por conta própria não dá para impedir, só avisar antes e perceber depois.
+- **PostgreSQL:** a transação somente leitura impede alterar o banco atual. Uma função que age fora dele, como `dblink` ou `pg_terminate_backend`, continua funcionando em um `SELECT`. O número que uma sequência já entregou também não volta ao desfazer. Quem impede é a permissão do usuário no banco.
 
-## Oracle e PostgreSQL: comparação para a fase 5
+## PostgreSQL
 
-Levantado em dezembro de 2026. **Nada foi escolhido:** toda opção abaixo exige uma decisão do dono. Tamanho e tempo de abertura ainda não foram medidos.
+### Por que um driver próprio
 
-### PostgreSQL
+O protocolo é aberto e documentado, e o servidor manda os valores já em texto, que é o que a grade mostra. O driver oficial (Npgsql) parou na versão 8 para o .NET Framework, a atual é a 11, e exige 31 DLLs embutidas. A outra saída seria levar o .NET moderno inteiro dentro do `.exe`.
 
-| Opção | A favor | Contra |
+Dois protótipos com o mesmo programa mínimo, em um Windows 11, contra um PostgreSQL 17 no mesmo computador. A consulta traz 1.000 linhas:
+
+| Medida | Driver próprio | Npgsql 8 |
 |---|---|---|
-| **Npgsql 8 no .NET Framework** (recomendada) | Driver oficial e maduro, com licença de código aberto. Mantém a mesma base do SQL Server | É a última versão para .NET Framework (a atual é a 11). Traz pelo menos 7 outras DLLs, que precisam ser embutidas e carregadas da memória |
-| Npgsql atual no .NET moderno | Driver sempre em dia | Leva o .NET inteiro dentro do `.exe` e muda a base do programa |
-| Driver próprio | Sem dependência e bem menor. O protocolo é aberto e documentado | O login e a criptografia passam a ser responsabilidade nossa |
+| Tamanho do `.exe` | 23 KB | 4,1 MB |
+| Abrir a janela | 0,16 a 0,23 s | 0,14 a 0,20 s |
+| Primeira conexão e consulta, com TLS | 0,11 a 0,16 s | 0,67 a 0,90 s |
+| Memória, com TLS | 13 MB | 17 MB |
+| Antivírus do Windows | Nada encontrado | Nada encontrado |
 
-Antes de decidir, faça um protótipo com o Npgsql 8 e meça o tamanho, a abertura e a reação do antivírus às DLLs embutidas.
+**O que aceitamos em troca:** o login e a leitura das mensagens são responsabilidade nossa. A criptografia não é: a da conexão é a do Windows (`SslStream`), e os cálculos do login usam as funções do .NET. Entrar com a conta do Windows (Kerberos) fica de fora.
 
-### Oracle
+### Como a confirmação funciona
+
+O fluxo é o mesmo do SQL Server, mas as garantias são outras:
+
+- **O driver nasce só para leitura.** Cada consulta vai cercada por `BEGIN READ ONLY` e `COMMIT`, na mesma ida à rede. Se o classificador errar, quem recusa a alteração é o servidor. A escrita só é liberada entre a abertura da transação do programa e o Confirmar ou Desfazer.
+- **`SELECT` que altera dados,** por meio de uma função, é recusado pelo servidor (erro 25006). A tela oferece executar com confirmação.
+- **Não há níveis de transação,** e um `COMMIT` no script gravaria na hora. Por isso, `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` e semelhantes são sempre bloqueados. Dentro de uma procedure, o servidor recusa o `COMMIT`.
+- **Um comando por envio.** O protocolo estendido recusa dois comandos na mesma mensagem. Se a separação por ponto e vírgula errar, dá erro, em vez de executar algo que o programa não viu.
+- **`SELECT` de conferência:** um erro invalidaria a transação. Um `SAVEPOINT` antes dele preserva a alteração, e o que ele fizer é desfeito.
+- **Regra adiada** (`DEFERRABLE`): o servidor só conferiria ao gravar, depois do clique em Confirmar. O programa pede a conferência antes de mostrar a faixa.
+- **Alteração dentro de `WITH`:** o servidor não conta essas linhas. A tela não inventa um número.
+- **Aspas:** o leitor conta com `standard_conforming_strings`. Se estiver desligado, o programa liga em cada comando.
+
+### Conexão
+
+- Sempre pede TLS 1.2. Os certificados seguem as regras do SQL Server. Se o servidor não tiver criptografia, a tela avisa, e continuar vale só para aquela sessão. Um servidor no próprio computador dispensa os dois avisos.
+- Login por SCRAM-SHA-256, conferido com o exemplo oficial da RFC 7677, ou MD5. Se o servidor pedir a senha aberta, ela só vai com criptografia. No SCRAM, o servidor também precisa provar que conhece a senha.
+- O cancelamento usa uma segunda conexão, como o protocolo manda. O comando seguinte espera o pedido chegar, para não ser cancelado no lugar do outro.
+- Trocar de banco abre outra sessão, porque o PostgreSQL não muda de banco na mesma.
+- `SET search_path` impede que a conexão parada feche. Se ela cair, o próximo script não roda até o usuário escolher o esquema de novo: o mesmo nome poderia ser de outra tabela.
+- Números aparecem com todos os dígitos. Cada valor para em 1 MB, cortado pelo programa.
+
+**Não testado:** Windows Server 2016, outros antivírus, servidores na nuvem e PgBouncer.
+
+## Oracle: comparação para depois
+
+Levantado em dezembro de 2026. Toda opção abaixo exige uma decisão do dono.
 
 | Opção | A favor | Contra |
 |---|---|---|
@@ -174,15 +210,8 @@ Antes de decidir, faça um protótipo com o Npgsql 8 e meça o tamanho, a abertu
 | `System.Data.OracleClient`, do Windows | Sem dependência | Está obsoleto e exige o cliente Oracle instalado, o que anula a ideia do Querion |
 | Driver próprio | Sem dependência | O protocolo não é documentado oficialmente. Trabalho grande e arriscado |
 
-**Recomendação:** fazer o PostgreSQL primeiro. O Oracle só anda se o dono aceitar uma exceção à regra de licença só para esse `.exe`, com outra forma de assinatura.
+**Situação:** nada foi escolhido. O Oracle só anda se o dono aceitar uma exceção à regra de licença só para esse `.exe`, com outra forma de assinatura.
 
-### O que muda na confirmação
-
-O fluxo é o mesmo, mas as garantias do SQL Server não valem nos outros dois:
-
-- **`SELECT` pode alterar dados**, por meio de uma função. Execute toda consulta em uma transação somente leitura, para o próprio servidor recusar a alteração.
-- **Não há níveis de transação.** Um `COMMIT` no script grava na hora, então precisa ser bloqueado sempre.
-- **PostgreSQL:** qualquer erro invalida a transação. O `SELECT` de conferência precisa de um `SAVEPOINT` antes.
-- **Oracle:** um comando de estrutura grava o que estiver pendente. O bloqueio desses comandos deixa de ser só cautela e passa a ser obrigatório.
+**O que muda na confirmação:** como no PostgreSQL, um `SELECT` pode alterar dados e não há níveis de transação. Além disso, um comando de estrutura grava o que estiver pendente, então o bloqueio deles deixa de ser só cautela e passa a ser obrigatório.
 
 Fontes: [Npgsql 8](https://www.npgsql.org/doc/release-notes/8.0.html), [Npgsql 9](https://www.npgsql.org/doc/release-notes/9.0.html), [pacote Npgsql](https://www.nuget.org/packages/Npgsql/8.0.9), [driver Oracle 19](https://www.nuget.org/packages/Oracle.ManagedDataAccess/19.33.0), [driver Oracle 23](https://www.nuget.org/packages/Oracle.ManagedDataAccess), [licença da Oracle](https://www.oracle.com/downloads/licenses/distribution-license.html).

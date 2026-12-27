@@ -30,7 +30,7 @@ public sealed class DatabaseSessionTests
     public async Task O_bloqueio_diz_o_comando_e_a_linha_do_editor()
     {
         using var session = await ConnectAsync();
-        var run = session.Start(ScriptPlan.Create("SELECT 1\r\nGO\r\nSELECT 2\r\nDROP TABLE Pedidos", firstLine: 10), rowLimit: 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1\r\nGO\r\nSELECT 2\r\nDROP TABLE Pedidos", firstLine: 10), rowLimit: 10);
         await run.Completion;
         Assert.AreEqual(13, run.Note!.Line);
         StringAssert.StartsWith(run.Note.Title, "DROP TABLE");
@@ -145,7 +145,7 @@ public sealed class DatabaseSessionTests
         var answer = new TaskCompletionSource<DbDataReader>();
         database.Execute = (_, _) => answer.Task;
         using var session = await ConnectAsync();
-        var run = session.Start(ScriptPlan.Create("SELECT 1", 1), 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1", 1), 10);
         session.CloseIfIdle(TimeSpan.Zero);
         answer.SetResult(FakeDatabase.Table(1));
         await run.Completion;
@@ -164,7 +164,7 @@ public sealed class DatabaseSessionTests
             return FakeDatabase.Table(0);
         };
         using var session = await ConnectAsync();
-        var run = session.Start(ScriptPlan.Create("SELECT 1", 1), 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1", 1), 10);
         await sent.Task;
         await session.StopAsync();
         Assert.AreEqual(QueryOutcome.Cancelled, run.Outcome);
@@ -184,7 +184,7 @@ public sealed class DatabaseSessionTests
             return never.Task;
         };
         using var session = await ConnectAsync();
-        var run = session.Start(ScriptPlan.Create("SELECT 1", 1), 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1", 1), 10);
         await sent.Task;
 
         var clock = Stopwatch.StartNew();
@@ -217,7 +217,7 @@ public sealed class DatabaseSessionTests
 
     private static async Task<QueryRun> RunAsync(DatabaseSession session, string script, int rowLimit = 1000)
     {
-        var run = session.Start(ScriptPlan.Create(script, 1), rowLimit);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan(script, 1), rowLimit);
         await run.Completion;
         return run;
     }

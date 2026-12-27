@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Querion.Core;
 using Querion.Core.Execution;
+using Querion.Core.Sql;
 
 namespace Querion.SqlServer;
 
@@ -17,6 +18,8 @@ internal sealed class SqlServerProvider : IDatabaseProvider
     /// <summary>Avisos que o servidor envia a cada USE, e que a tela já mostra de outro jeito.</summary>
     private const int DatabaseChanged = 5701;
     private const int LanguageChanged = 5703;
+
+    public DatabaseProduct Product { get; } = new("SQL Server", TSqlDialect.Instance, "conexoes.json", acceptsWindowsAccount: true);
 
     public async Task<DbConnection> OpenAsync(
         ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token)
@@ -100,7 +103,7 @@ internal sealed class SqlServerProvider : IDatabaseProvider
     public Task PrepareCheckAsync(DbConnection connection, CancellationToken token) =>
         ExecuteAsync(connection, "SET XACT_ABORT OFF", token);
 
-    public async Task CommitAsync(DbConnection connection, CancellationToken token)
+    public async Task<bool> CommitAsync(DbConnection connection, CancellationToken token)
     {
         using var command = connection.CreateCommand();
         command.CommandText = """
@@ -113,6 +116,8 @@ internal sealed class SqlServerProvider : IDatabaseProvider
         {
             throw new InvalidOperationException("O servidor não confirmou a gravação.");
         }
+
+        return true;
     }
 
     public async Task RollbackAsync(DbConnection connection, CancellationToken token)

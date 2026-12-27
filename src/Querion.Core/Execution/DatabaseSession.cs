@@ -34,6 +34,8 @@ internal sealed class DatabaseSession : IDisposable
     private volatile PendingChange? pending;
     private Timer? undoTimer;
     private bool hasTemporaryTables;
+    private bool hasChosenPath;
+    private bool hasLostPath;
     private volatile bool disposed;
 
     private DatabaseSession(
@@ -49,6 +51,8 @@ internal sealed class DatabaseSession : IDisposable
         Database = database;
         Databases = databases;
     }
+
+    public DatabaseProduct Product => provider.Product;
 
     public ConnectionSettings Settings { get; }
 
@@ -117,14 +121,14 @@ internal sealed class DatabaseSession : IDisposable
 
     /// <summary>
     /// Fecha a conexão parada há mais tempo que o limite. A próxima execução reconecta. Não fecha se isso
-    /// perder uma alteração pendente ou uma tabela temporária.
+    /// perder uma alteração pendente, uma tabela temporária ou um SET search_path.
     /// </summary>
     public void CloseIfIdle(TimeSpan limit)
     {
         lock (gate)
         {
             if (current?.Completion.IsCompleted == false || !changingDatabase.IsCompleted) return;
-            if (pending is not null || hasTemporaryTables) return;
+            if (pending is not null || hasTemporaryTables || hasChosenPath) return;
             if (DateTime.UtcNow - lastUse >= limit) CloseConnection();
         }
     }
@@ -191,6 +195,7 @@ internal sealed class DatabaseSession : IDisposable
             {
                 var open = await EnsureOpenAsync(token).ConfigureAwait(false);
                 await provider.ChangeDatabaseAsync(open, database, token).ConfigureAwait(false);
+                hasChosenPath = hasLostPath = false;
                 Database = open.Database;
                 lastUse = DateTime.UtcNow;
             });
@@ -214,6 +219,8 @@ internal sealed class DatabaseSession : IDisposable
     {
         var closing = Interlocked.Exchange(ref connection, null);
         hasTemporaryTables = false;
+        hasLostPath |= hasChosenPath;
+        hasChosenPath = false;
 
         // Fechar pode esperar pela rede.
         if (closing is not null) _ = Task.Run(closing.Dispose);
@@ -238,6 +245,18 @@ internal sealed class DatabaseSession : IDisposable
 
         connection = opened;
         return opened;
+    }
+
+    /// <summary>
+    /// A conexão caiu depois de um SET search_path. Na conexão nova, o mesmo nome pode ser de outra tabela, então o
+    /// primeiro script não roda.
+    /// </summary>
+    private async Task<bool> HasLostPathAsync(QueryRun run, ScriptPlan plan)
+    {
+        await EnsureOpenAsync(run.Token).ConfigureAwait(false);
+        var isLost = hasLostPath && !plan.ChoosesPath;
+        hasLostPath = false;
+        return isLost;
     }
 
     /// <summary>Um USE no script troca o banco e não é desfeito com a transação.</summary>
@@ -269,6 +288,7 @@ internal sealed class DatabaseSession : IDisposable
         try
         {
             if (change is not null) await CheckAsync(run, plan, rowLimit, change).ConfigureAwait(false);
+            else if (await HasLostPathAsync(run, plan).ConfigureAwait(false)) run.Finish(QueryOutcome.Blocked, DescribeLostPath());
             else if (plan.Mode == ScriptMode.Transaction) await ChangeAsync(run, plan, rowLimit).ConfigureAwait(false);
             else await ReadAsync(run, plan, rowLimit).ConfigureAwait(false);
         }
@@ -290,6 +310,7 @@ internal sealed class DatabaseSession : IDisposable
     {
         var open = await EnsureOpenAsync(run.Token).ConfigureAwait(false);
         if (plan.UsesTemporary) hasTemporaryTables = true;
+        if (plan.ChoosesPath) hasChosenPath = true;
         var runner = new ScriptRunner(run, open, plan, rowLimit);
         Exception? failure = null;
         try
@@ -305,7 +326,7 @@ internal sealed class DatabaseSession : IDisposable
         UpdateDatabase(open);
         if (failure is null) run.Finish(QueryOutcome.Completed);
         else if (run.Token.IsCancellationRequested) run.Finish(QueryOutcome.Cancelled, "Consulta cancelada.");
-        else run.Finish(QueryOutcome.Failed, Explain(failure, runner.CurrentLine));
+        else run.Finish(QueryOutcome.Failed, ExplainRead(failure, runner.CurrentLine, "Você pode executar com confirmação, como em um UPDATE.", offersChange: true));
     }
 
     /// <summary>Executa a alteração na transação do programa e deixa a decisão para o usuário.</summary>
@@ -313,6 +334,7 @@ internal sealed class DatabaseSession : IDisposable
     {
         var open = await EnsureOpenAsync(run.Token).ConfigureAwait(false);
         if (plan.UsesTemporary) hasTemporaryTables = true;
+        if (plan.ChoosesPath) hasChosenPath = true;
         var runner = new ScriptRunner(run, open, plan, rowLimit);
         var place = plan.DescribeDatabases(Database);
         TransactionState started;
@@ -326,7 +348,7 @@ internal sealed class DatabaseSession : IDisposable
             run.Token.ThrowIfCancellationRequested();
 
             // Uma procedure pode alterar algo sem informar a contagem.
-            changedNothing = plan.IsPredictable && runner.AffectedRows == 0 && ended.Id == started.Id;
+            changedNothing = plan.CountsEveryRow && runner.AffectedRows == 0 && ended.Id == started.Id;
             if (!ended.IsOpen || changedNothing) await provider.RollbackAsync(open, CancellationToken.None).ConfigureAwait(false);
             UpdateDatabase(open);
         }
@@ -334,12 +356,12 @@ internal sealed class DatabaseSession : IDisposable
         {
             await RollbackOrCloseAsync(open).ConfigureAwait(false);
             UpdateDatabase(open);
-            var safe = plan.IsPredictable
-                ? "A alteração foi desfeita. Nada foi gravado."
-                : "O Querion desfez o que ainda dava, mas uma procedure pode ter gravado algo antes. Confira com um SELECT.";
+            var safe = plan.MayCommitAlone
+                ? "O Querion desfez o que ainda dava, mas uma procedure pode ter gravado algo antes. Confira com um SELECT."
+                : "A alteração foi desfeita. Nada foi gravado.";
             if (run.Token.IsCancellationRequested)
             {
-                run.Finish(QueryOutcome.Cancelled, new QueryNote("Execução cancelada", safe, isProblem: !plan.IsPredictable));
+                run.Finish(QueryOutcome.Cancelled, new QueryNote("Execução cancelada", safe, isProblem: plan.MayCommitAlone));
                 return;
             }
 
@@ -360,9 +382,9 @@ internal sealed class DatabaseSession : IDisposable
             return;
         }
 
-        var rows = plan.IsPredictable || runner.AffectedRows > 0 ? runner.AffectedRows : null;
+        var rows = plan.CountsEveryRow || runner.AffectedRows > 0 ? runner.AffectedRows : null;
         var change = new PendingChange(
-            rows, !plan.IsPredictable, plan.Table, place, ended.Id != started.Id, ended.Id, ConfirmationLimit) { CanConfirm = !ended.IsDoomed };
+            rows, !plan.CountsEveryRow, plan.Table, place, ended.Id != started.Id, ended.Id, ConfirmationLimit) { CanConfirm = !ended.IsDoomed };
         lock (gate)
         {
             if (disposed || !ReferenceEquals(connection, open)) return;
@@ -414,7 +436,7 @@ internal sealed class DatabaseSession : IDisposable
 
         if (alive.IsDoomed) change.CanConfirm = false;
         if (run.Token.IsCancellationRequested) run.Finish(QueryOutcome.Cancelled, "Consulta cancelada. A alteração continua à espera da sua decisão.");
-        else if (failure is not null) run.Finish(QueryOutcome.Failed, Explain(failure, line));
+        else if (failure is not null) run.Finish(QueryOutcome.Failed, ExplainRead(failure, line, "Confirme ou desfaça a alteração pendente antes.", offersChange: false));
         else run.Finish(QueryOutcome.Completed);
     }
 
@@ -482,8 +504,7 @@ internal sealed class DatabaseSession : IDisposable
 
         try
         {
-            await provider.CommitAsync(open, CancellationToken.None).ConfigureAwait(false);
-            return ChangeResult.Saved;
+            return await provider.CommitAsync(open, CancellationToken.None).ConfigureAwait(false) ? ChangeResult.Saved : ChangeResult.Lost;
         }
         catch (Exception)
         {
@@ -548,11 +569,32 @@ internal sealed class DatabaseSession : IDisposable
             : new QueryNote(title, advice, isProblem: false);
     }
 
+    private static QueryNote DescribeLostPath() => new(
+        "O SET search_path não vale mais",
+        "A conexão caiu e foi refeita, e o servidor voltou a procurar as tabelas no lugar padrão. Execute o SET search_path de novo. "
+            + "Nada deste script foi executado.");
+
     private static QueryNote DescribeClosedTransaction(ScriptPlan plan) => plan is { RollsBack: true, IsPredictable: true }
         ? new QueryNote("O script desfez a própria alteração", "Ele tem um ROLLBACK. Nada foi gravado.", isProblem: false)
         : new QueryNote(
             "Os dados podem já ter sido gravados",
             "O script encerrou a transação antes da sua confirmação, então não dá mais para desfazer por aqui. Confira com um SELECT.");
+
+    /// <summary>Explica um erro em uma consulta. Se ela tentou alterar dados, diz o que dá para fazer.</summary>
+    private QueryNote ExplainRead(Exception error, int firstLine, string whatToDo, bool offersChange)
+    {
+        var note = Explain(error, firstLine);
+        return Describe(error).Kind != DatabaseErrorKind.NeedsWriting
+            ? note
+            : new QueryNote(
+                "Esta consulta altera dados",
+                "Ela chama uma função que grava, ou bloqueia linhas com FOR UPDATE, e o servidor recusou. Nada foi alterado. " + whatToDo,
+                note.Original,
+                note.Line)
+            {
+                NeedsWriting = offersChange,
+            };
+    }
 
     private QueryNote Explain(Exception error, int firstLine)
     {

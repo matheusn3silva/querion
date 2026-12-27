@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Querion.Core.Editing;
+using Querion.Core.Sql;
 
 namespace Querion.UI;
 
@@ -12,6 +13,7 @@ internal sealed class CodeEditor : Control
 {
     private const int TabSize = 4;
 
+    private readonly SqlDialect dialect;
     private readonly TextDocument document = new();
     private readonly EditorFont font = new(Theme.Fonts.Editor, Theme.Fonts.EditorBold);
     private readonly VScrollBar vertical = new() { Cursor = Cursors.Default, Dock = DockStyle.Right, Visible = false };
@@ -26,8 +28,9 @@ internal sealed class CodeEditor : Control
     /// <summary>Coluna que o cursor tenta manter ao subir e descer por linhas curtas.</summary>
     private int? wantedColumn;
 
-    public CodeEditor()
+    public CodeEditor(SqlDialect dialect)
     {
+        this.dialect = dialect;
         SetStyle(
             ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
                 | ControlStyles.ResizeRedraw | ControlStyles.Selectable,
@@ -199,7 +202,7 @@ internal sealed class CodeEditor : Control
         base.Dispose(disposing);
     }
 
-    private SyntaxMap Syntax => syntax ??= new SyntaxMap(document);
+    private SyntaxMap Syntax => syntax ??= new SyntaxMap(document, dialect);
 
     private int GutterWidth =>
         Dpi.Px(24) + (Math.Max(2, document.LineCount.ToString(CultureInfo.InvariantCulture).Length) * font.CharacterWidth);
