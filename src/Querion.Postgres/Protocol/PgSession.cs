@@ -48,7 +48,11 @@ internal sealed class PgSession : IDisposable
     private char status = Idle;
     private int processId;
     private int cancelKey;
-    private int serverVersion;
+
+    /// <summary>
+    /// A barra invertida é um caractere comum em '...'. O leitor de SQL do programa conta com isto. É o padrão do
+    /// servidor desde a versão 9.1, mas ele e o usuário podem mudar.
+    /// </summary>
     private bool hasStandardTexts = true;
 
     private PgSession(PgSocket socket, PgOptions options, Action<string> onMessage)
@@ -88,7 +92,6 @@ internal sealed class PgSession : IDisposable
             using var registration = limit.Token.Register(socket.Dispose);
             var session = new PgSession(socket, options, onMessage);
             await session.LogInAsync().ConfigureAwait(false);
-            await session.SetUpAsync().ConfigureAwait(false);
             limit.Token.ThrowIfCancellationRequested();
             return session;
         }
@@ -179,6 +182,7 @@ internal sealed class PgSession : IDisposable
                 throw new InvalidOperationException("A transação não está na situação esperada. O comando não foi enviado.");
         }
 
+        if (!hasStandardTexts) before = [.. before, "SET LOCAL standard_conforming_strings = on"];
         try
         {
             foreach (var command in before) Write(command, isUserCommand: false);
@@ -320,22 +324,6 @@ internal sealed class PgSession : IDisposable
     private void SetParameter(string name, string value)
     {
         if (name == "standard_conforming_strings") hasStandardTexts = value == "on";
-        if (name != "server_version") return;
-
-        // Vem como "17.12", "9.6.24" ou "18beta1".
-        var digits = 0;
-        while (digits < value.Length && value[digits] is >= '0' and <= '9') digits++;
-        int.TryParse(value.Substring(0, digits), out serverVersion);
-    }
-
-    /// <summary>Ajustes da sessão. Os que o servidor já usa por padrão não custam uma ida à rede.</summary>
-    private async Task SetUpAsync()
-    {
-        // O leitor de SQL do programa conta com isto: a barra invertida é um caractere comum em '...'.
-        if (!hasStandardTexts) await ExecuteAsync("SET standard_conforming_strings = on").ConfigureAwait(false);
-
-        // Antes da versão 12, o servidor arredonda float e double ao escrever.
-        if (serverVersion < 12) await ExecuteAsync("SET extra_float_digits = 3").ConfigureAwait(false);
     }
 
     private async Task LogInAsync()

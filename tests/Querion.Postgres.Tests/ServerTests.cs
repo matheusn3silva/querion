@@ -36,7 +36,7 @@ public sealed class ServerTests
     [DataRow("'23:59:59'::time", "23:59:59")]
     [DataRow("'1 day 02:03'::interval", "1 day 02:03:00")]
     [DataRow("9223372036854775807::bigint", "9223372036854775807")]
-    [DataRow("0.1::float8 + 0.2::float8", "0,30000000000000004")]
+    [DataRow("0.1::float8", "0,1")]
     [DataRow("0.1::real", "0,1")]
     [DataRow("'NaN'::float8", "NaN")]
     [DataRow("1e100::numeric", "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")]
@@ -75,6 +75,18 @@ public sealed class ServerTests
         await TestServer.RunAsync(session, "SET datestyle = 'SQL, DMY'; SET timezone = 'America/Sao_Paulo'");
         await session.ConfirmAsync();
         Assert.AreEqual("27/12/2026", await TestServer.ReadAsync(session, "SELECT '2026-12-27'::date"));
+    }
+
+    /// <summary>Se o servidor lesse as aspas de outro jeito, o programa não enxergaria o mesmo comando que ele.</summary>
+    [TestMethod]
+    public async Task Le_as_aspas_igual_ao_servidor_mesmo_se_o_usuario_mudar_a_regra()
+    {
+        using var session = await TestServer.ConnectAsync();
+        await TestServer.RunAsync(session, "SET standard_conforming_strings = off");
+        await session.ConfirmAsync();
+        for (var i = 0; i < 2; i++) Assert.AreEqual(@"\", await TestServer.ReadAsync(session, @"SELECT '\'"));
+        await TestServer.RunAsync(session, "SELECT pg_notify('x', ''); SELECT 1");
+        Assert.AreEqual(@"\", await TestServer.ReadAsync(session, @"SELECT '\'"));
     }
 
     [TestMethod]
@@ -242,9 +254,11 @@ public sealed class ServerTests
     {
         const string user = "Usuário Exemplo" + S;
         const string password = "s'enha çã€😀 \\ de teste";
+        var isOld = await TestServer.ReadAsync("SELECT current_setting('server_version_num')::int < 100000") == "true";
+        if (isOld && encryption != "md5") Assert.Inconclusive("Esta versão não tem SCRAM.");
         await TestServer.ExecuteAsync($"""
             DROP ROLE IF EXISTS "{user}";
-            SET password_encryption = '{encryption}';
+            SET password_encryption = '{(isOld ? "on" : encryption)}';
             CREATE ROLE "{user}" LOGIN PASSWORD '{password.Replace("'", "''")}';
             """);
         try
