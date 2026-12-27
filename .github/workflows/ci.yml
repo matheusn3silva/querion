@@ -33,11 +33,30 @@ jobs:
       - name: Compilar
         run: dotnet build -c Release "-p:Version=$env:VERSAO"
 
+      - name: Ligar o LocalDB
+        run: sqllocaldb start MSSQLLocalDB
+
       - name: Testar
-        run: dotnet test -c Release --no-build
+        env:
+          QUERION_CAPTURAS: ${{ runner.temp }}/capturas
+        run: |
+          dotnet test tests/Querion.Core.Tests -c Release --no-build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test tests/Querion.SqlServer.Tests -c Release --no-build --logger "console;verbosity=detailed"
+
+      - name: Guardar as capturas de tela
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capturas
+          path: ${{ runner.temp }}/capturas
+          if-no-files-found: warn
 
       - name: Verificar o .exe
         run: ./scripts/verificar-exe.ps1 -Pasta src/Querion.SqlServer/bin/Release/net462 -Versao $env:VERSAO
+
+      - name: Medir abertura, memória e uso com um banco
+        run: ./scripts/medir.ps1 -Exe src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe -Servidor '(localdb)\MSSQLLocalDB'
 
       - name: Guardar o .exe
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
