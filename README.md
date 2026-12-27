@@ -181,11 +181,6 @@ Salvar é opcional e só acontece depois que a conexão funciona. O arquivo fica
 - [x] Várias abas e conexões salvas
 - [x] Exportação para CSV
 
-### 🔜 Próximos passos
-
-- [ ] Assinatura digital do `.exe`
-- [ ] Conexão criptografada com o Oracle
-
 ---
 
 ## 🎯 Prioridades do projeto
