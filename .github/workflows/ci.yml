@@ -64,7 +64,7 @@ jobs:
           archive: false
           if-no-files-found: error
 
-  # Outro Windows, outro .NET Framework e outra versão do SQL Server.
+  # O mesmo teste em um Windows Server mais antigo, para achar diferença entre versões do Windows.
   windows-2022:
     name: windows-2022
     runs-on: windows-2022
