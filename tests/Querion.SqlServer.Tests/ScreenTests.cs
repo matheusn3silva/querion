@@ -94,6 +94,29 @@ public sealed class ScreenTests
     }
 
     [TestMethod]
+    public void Resultado_que_chega_no_meio_do_desenho_nao_atrapalha()
+    {
+        var second = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        database.Execute = async (sql, _) =>
+        {
+            if (sql.Contains("Itens")) await second.Task;
+            return CreateOrders(5);
+        };
+        ScreenTest.Run(database, async screen =>
+        {
+            await screen.ConnectAsync("servidor-exemplo");
+            screen.Find<ComboBox>("Resultado mostrado").SelectedIndexChanged += (_, _) =>
+            {
+                // A tela está desenhando o primeiro resultado. Dá tempo para o segundo chegar.
+                if (second.TrySetResult(true)) Thread.Sleep(200);
+            };
+            await screen.ExecuteAsync("SELECT * FROM Pedidos\r\nGO\r\nSELECT * FROM Itens");
+
+            Assert.AreEqual("Resultado 1 de 2", screen.Find<ComboBox>("Resultado mostrado").Text);
+        });
+    }
+
+    [TestMethod]
     public void Bloqueia_estrutura_e_leva_ate_a_linha()
     {
         ScreenTest.Run(database, async screen =>

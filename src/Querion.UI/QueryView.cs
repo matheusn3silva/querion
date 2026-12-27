@@ -407,16 +407,17 @@ internal sealed class QueryView : Panel
     {
         if (run is null || resultChoice.SelectedIndex < 0) return;
 
-        var results = run.Results;
-        var result = results[resultChoice.SelectedIndex];
-        for (var i = 0; i < results.Count; i++)
+        // Vale o que já está na lista: outro resultado pode chegar no meio do desenho.
+        var count = resultChoice.Items.Count;
+        var result = run.Results[resultChoice.SelectedIndex];
+        for (var i = 0; i < count; i++)
         {
-            var text = $"Resultado {i + 1} de {results.Count}";
+            var text = $"Resultado {i + 1} de {count}";
             if (!Equals(resultChoice.Items[i], text)) resultChoice.Items[i] = text;
         }
 
         grid.Render(result);
-        RenderInformation(result, results.Count);
+        RenderInformation(result, count);
         export.Enabled = !IsRunning && result.RowCount > 0;
         if (!IsRunning && !IsPending) footer.Status = $"{FormatRows(result.RowCount)} · {FormatElapsed(run.Elapsed)}";
     }
