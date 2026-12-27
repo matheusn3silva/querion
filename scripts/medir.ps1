@@ -1,9 +1,13 @@
 ﻿# Mede o .exe real: tempo para abrir e memória parado.
-# Com -Servidor, também conecta com a conta do Windows, consulta e mede de novo.
+# Com -Servidor, também conecta, consulta e mede de novo. Sem -Usuario, entra com a conta do Windows. A senha vem da
+# variável QUERION_POSTGRES_SENHA, para não ficar na linha de comando.
 # Uso: ./scripts/medir.ps1 -Exe src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe
 param(
     [Parameter(Mandatory)][string]$Exe,
     [string]$Servidor,
+    [string]$Usuario,
+    [string]$Consulta = 'SELECT TOP 1000 * FROM sys.all_columns',
+    [string]$Captura = '13-exe-real',
     [int]$Repeticoes = 5
 )
 
@@ -110,15 +114,22 @@ try {
         $letra = 0x0102
         $f5 = [IntPtr]0x74
 
+        [void](Wait-Controle $janela 'EDIT|')
+        if ($Usuario) {
+            # Sem a escolha do login, os campos vazios são servidor, banco, usuário e senha, nesta ordem.
+            $campos = @([Querion.Janela]::Controles($janela) | Where-Object { $_.Key -eq 'EDIT|' } | ForEach-Object { $_.Value })
+            [void][Querion.Janela]::SendMessage($campos[2], $definirTexto, $nulo, $Usuario)
+            [void][Querion.Janela]::SendMessage($campos[3], $definirTexto, $nulo, $env:QUERION_POSTGRES_SENHA)
+        }
         [void][Querion.Janela]::SendMessage((Wait-Controle $janela 'EDIT|'), $definirTexto, $nulo, $Servidor)
         [void][Querion.Janela]::PostMessage((Wait-Controle $janela 'BUTTON|Conectar'), $clicar, $nulo, $nulo)
         $editor = Wait-Controle $janela '*|Comando SQL'
-        foreach ($caractere in 'SELECT TOP 1000 * FROM sys.all_columns'.ToCharArray()) {
+        foreach ($caractere in $Consulta.ToCharArray()) {
             [void][Querion.Janela]::PostMessage($editor, $letra, [IntPtr][int]$caractere, $nulo)
         }
         [void][Querion.Janela]::PostMessage($editor, $tecla, $f5, $nulo)
         Start-Sleep -Seconds 4
-        Save-Captura $processo '13-exe-real'
+        Save-Captura $processo $Captura
         Write-Host "Memória com uma conexão e 1.000 linhas: $(Get-MemoriaMB $processo) MB (meta: 60)"
     }
 }
