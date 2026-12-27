@@ -63,3 +63,31 @@ jobs:
           path: src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe
           archive: false
           if-no-files-found: error
+
+  # O mesmo teste em um Windows Server mais antigo, para achar diferença entre versões do Windows.
+  windows-2022:
+    name: windows-2022
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compilar
+        run: dotnet build -c Release
+
+      - name: Ligar o LocalDB
+        run: |
+          sqllocaldb start MSSQLLocalDB
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          sqllocaldb info MSSQLLocalDB
+
+      - name: Testar telas e banco
+        run: dotnet test tests/Querion.SqlServer.Tests -c Release --no-build --logger "console;verbosity=detailed"
+
+      - name: Verificar o .exe
+        run: ./scripts/verificar-exe.ps1 -Pasta src/Querion.SqlServer/bin/Release/net462
+
+      - name: Medir abertura, memória e uso com um banco
+        run: ./scripts/medir.ps1 -Exe src/Querion.SqlServer/bin/Release/net462/Querion-SqlServer.exe -Servidor '(localdb)\MSSQLLocalDB'

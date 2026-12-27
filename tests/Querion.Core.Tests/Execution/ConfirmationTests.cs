@@ -227,6 +227,36 @@ public sealed class ConfirmationTests
         Assert.HasCount(2, database.Connections);
     }
 
+    /// <summary>Gravar outra transação confirmaria algo que o usuário não viu.</summary>
+    [TestMethod]
+    public async Task Se_a_transacao_nao_e_a_mesma_nao_grava()
+    {
+        using var session = await ConnectAsync();
+        await ChangeAsync(session);
+        database.Connections[0].TransactionId += 1;
+        Assert.AreEqual(ChangeResult.Lost, (await session.ConfirmAsync()).Result);
+        AssertNeverSaved();
+        Assert.AreEqual("[DESFAZ]", database.Sent.Last());
+    }
+
+    [TestMethod]
+    public async Task Avisa_quando_a_transacao_muda_durante_o_SELECT()
+    {
+        using var session = await ConnectAsync();
+        await ChangeAsync(session);
+        database.Execute = (_, _) =>
+        {
+            database.Connections[0].TransactionId += 1;
+            return Task.FromResult(FakeReader.Change(0));
+        };
+        var check = Start(session, "SELECT 1");
+        await check.Completion;
+        Assert.AreEqual(QueryOutcome.Failed, check.Outcome);
+        Assert.IsNull(session.Pending);
+        Assert.AreEqual(ChangeResult.Lost, session.LastEnding!.Result);
+        AssertNeverSaved();
+    }
+
     [TestMethod]
     public async Task Erro_durante_a_gravacao_nao_inventa_resposta()
     {
