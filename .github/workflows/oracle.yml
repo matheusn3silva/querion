@@ -67,6 +67,11 @@ jobs:
           timeout 300 sh -c 'until docker exec oracle healthcheck.sh; do sleep 2; done'
           dotnet test tests/Querion.Oracle.Tests -c Release --no-build --logger "console;verbosity=detailed" -- MSTest.TestTimeout=60000
 
+      - name: Sondar o servidor
+        if: always()
+        run: |
+          docker exec oracle bash -c 'id; echo "HOME=$ORACLE_HOME BASE=$ORACLE_BASE TNS=$TNS_ADMIN"; ls $ORACLE_HOME/bin | grep -iE "orapki|mkstore|orabase" ; ls -d $ORACLE_HOME/jdk $ORACLE_HOME/jlib 2>&1; which openssl java; find / \( -name sqlnet.ora -o -name listener.ora \) -not -path "*/samples/*" 2>/dev/null | while read f; do echo "== $f"; cat "$f"; done'
+
       - name: Mostrar o registro do servidor
         if: failure()
         run: docker logs --tail 40 oracle
