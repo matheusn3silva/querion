@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net462</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Querion-PostgreSQL</AssemblyName>
+    <AssemblyTitle>Querion para PostgreSQL</AssemblyTitle>
+    <ApplicationIcon>..\..\assets\querion.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+
+  <!-- A saída precisa ser um único .exe: sem .config e sem .pdb ao lado. -->
+  <PropertyGroup>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+
+  <!-- Core e UI entram como código-fonte, e não como DLL. -->
+  <ItemGroup>
+    <Compile Include="..\Querion.Core\**\*.cs" LinkBase="Core" />
+    <Compile Include="..\Querion.UI\**\*.cs" LinkBase="UI" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\querion.ico" LogicalName="Querion.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+</Project>
