@@ -1,0 +1,114 @@
+name: Release
+
+# Uma tag sqlserver-vX.Y.Z publica a versão.
+# Nos outros casos é um ensaio: faz tudo, menos publicar.
+on:
+  push:
+    tags: ['sqlserver-v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preparar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Conferir a tag
+        id: versao
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "versao=0.0.0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$GITHUB_REF_NAME" =~ ^sqlserver-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag fora do formato sqlserver-vX.Y.Z: $GITHUB_REF_NAME"
+            exit 1
+          fi
+          versao="${BASH_REMATCH[1]}"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::A tag precisa apontar para um commit da main."
+            exit 1
+          fi
+          if ! head -n 1 "docs/releases/$GITHUB_REF_NAME.md" | grep -qxF "## Querion para SQL Server $versao"; then
+            echo "::error::Falta docs/releases/$GITHUB_REF_NAME.md, ou o título dele não é da versão $versao."
+            exit 1
+          fi
+          echo "versao=$versao" >> "$GITHUB_OUTPUT"
+
+  compilar:
+    needs: preparar
+    uses: ./.github/workflows/ci.yml
+    with:
+      versao: ${{ needs.preparar.outputs.versao }}
+
+  montar:
+    needs: [preparar, compilar]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Querion-SqlServer.exe
+          path: release
+
+      - name: Montar o texto com o SHA-256
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            cp "docs/releases/$GITHUB_REF_NAME.md" release/notas.md
+          else
+            printf '## Querion para SQL Server 0.0.0\n\nEnsaio: nada foi publicado.\n' > release/notas.md
+          fi
+          hash=$(sha256sum release/Querion-SqlServer.exe | cut -d ' ' -f 1)
+          printf '\nSHA-256: %s\n' "$hash" >> release/notas.md
+          cat release/notas.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  publicar:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [preparar, montar]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSAO: ${{ needs.preparar.outputs.versao }}
+        run: |
+          opcoes=()
+          # Versões 0.x saem como pré-lançamento.
+          if [[ "$VERSAO" == 0.* ]]; then opcoes+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" release/Querion-SqlServer.exe \
+            --verify-tag \
+            --title "Querion para SQL Server $VERSAO" \
+            --notes-file release/notas.md \
+            "${opcoes[@]}"
