@@ -51,6 +51,8 @@ internal sealed class MessageView : Panel
 
     public string Body => body.Text;
 
+    public bool HasScrollBar => body.ScrollBars != ScrollBars.None;
+
     /// <summary>Mostra um problema ou um resumo.</summary>
     /// <param name="text">Texto original do banco ou mensagens da execução.</param>
     /// <param name="errorLine">Linha do editor, ou nulo quando não se sabe.</param>
@@ -71,14 +73,13 @@ internal sealed class MessageView : Panel
         caption.Text = captionText;
         caption.Visible = captionText.Length > 0;
         hasSeparator = captionText.Length > 0;
+
+        // Os servidores quebram a linha de formas diferentes, e o campo do Windows só entende uma.
+        text = text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
         if (body.Text != text) body.Text = text;
         body.Visible = text.Length > 0;
         AccessibleName = $"{titleText}. {adviceText}";
         PerformLayout();
-
-        // A barra de rolagem só aparece quando faz falta.
-        var needed = TextRenderer.MeasureText(text, body.Font, new Size(body.Width, 0), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
-        body.ScrollBars = needed.Height > body.Height ? ScrollBars.Vertical : ScrollBars.None;
         Invalidate();
     }
 
@@ -96,6 +97,11 @@ internal sealed class MessageView : Panel
         if (hasSeparator) y += Dpi.Px(12);
         Place(caption, Dpi.Px(6), -Dpi.Px(3));
         body.SetBounds(left, y, Math.Max(width, Width - left - Dpi.Px(4)), Math.Max(Dpi.Px(20), Height - y - Dpi.Px(6)));
+
+        // A barra de rolagem só aparece quando faz falta. Com a página escondida, o tamanho ainda não vale.
+        var needed = TextRenderer.MeasureText(
+            body.Text, body.Font, new Size(body.Width, 0), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+        body.ScrollBars = needed.Height > body.Height ? ScrollBars.Vertical : ScrollBars.None;
 
         void Place(Control control, int gap, int offset)
         {
