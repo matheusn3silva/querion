@@ -109,7 +109,10 @@ internal static class OracleErrors
             979 or 937 => new("Uma coluna precisa estar no GROUP BY", "Inclua a coluna no GROUP BY ou use uma função como MAX nela."),
             1008 => new("O comando tem um parâmetro sem valor", "Troque o nome com dois-pontos, como :codigo, pelo valor."),
             911 => new("O comando tem um caractere que o Oracle não aceita", "Ele pode ter vindo junto ao colar de outro programa. Entre dois comandos, use ponto e vírgula."),
-            900 or 903 or 905 or 906 or 907 or 917 or 920 or 921 or 922 or 923 or 925 or 926 or 927 or 928 or 933 or 936 or 969 or 1747 or 1756 or 3048 or 3049 => new(
+            923 => new(
+                "Falta o FROM, ou há um erro antes dele",
+                "No Oracle, um SELECT sem tabela precisa de FROM dual, como em SELECT SYSDATE FROM dual. Se o FROM já está lá, confira as vírgulas antes dele."),
+            900 or 903 or 905 or 906 or 907 or 917 or 920 or 921 or 922 or 925 or 926 or 927 or 928 or 933 or 936 or 969 or 1747 or 1756 or 3048 or 3049 => new(
                 "O comando tem um erro de escrita", "Confira vírgulas, parênteses e aspas nesta linha e na anterior. Entre dois comandos precisa haver ponto e vírgula."),
             6550 => new("O bloco tem um erro de escrita", "Confira esta linha. Cada comando do bloco termina com ponto e vírgula."),
             1722 or 6502 or 932 => new("Um valor não pôde ser convertido", "Confira se os tipos das colunas e dos valores combinam."),

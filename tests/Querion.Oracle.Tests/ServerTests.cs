@@ -120,6 +120,39 @@ public sealed class ServerTests : OracleTest
         Assert.AreEqual(line, run.Note?.Line, run.Note?.Original);
     }
 
+    [TestMethod]
+    [DataRow("select sysdate from dual")]
+    [DataRow("SELECT SYSTIMESTAMP FROM dual;")]
+    [DataRow("SELECT CURRENT_DATE FROM dual")]
+    [DataRow("SELECT CURRENT_TIMESTAMP FROM dual")]
+    [DataRow("SELECT LOCALTIMESTAMP FROM dual")]
+    public async Task Mostra_a_data_do_servidor(string sql)
+    {
+        using var session = await TestServer.ConnectAsync();
+        var run = await TestServer.RunAsync(session, sql);
+        Assert.AreEqual(QueryOutcome.Completed, run.Outcome, run.Note?.Original);
+        var shown = run.Results[0].GetValue(0, 0) is DateTimeOffset zoned ? zoned.UtcDateTime : (DateTime)run.Results[0].GetValue(0, 0)!;
+
+        // O fuso do servidor pode ser outro.
+        Assert.IsLessThan(26, Math.Abs((shown - DateTime.UtcNow).TotalHours), $"{shown}");
+    }
+
+    /// <summary>Só o Oracle 23 aceita um SELECT sem FROM.</summary>
+    [TestMethod]
+    public async Task Explica_a_falta_do_FROM()
+    {
+        using var session = await TestServer.ConnectAsync();
+        var run = await TestServer.RunAsync(session, "select sysdate");
+        if (run.Outcome == QueryOutcome.Completed)
+        {
+            Assert.AreEqual(1, run.Results[0].RowCount);
+            return;
+        }
+
+        Assert.AreEqual("Falta o FROM, ou há um erro antes dele", run.Note?.Title, run.Note?.Original);
+        StringAssert.Contains(run.Note!.Advice, "SELECT SYSDATE FROM dual");
+    }
+
     /// <summary>Se a separação dos comandos errasse, o servidor recusaria em vez de executar os dois.</summary>
     [TestMethod]
     [DataRow("SELECT 1 FROM dual; SELECT 2 FROM dual")]
