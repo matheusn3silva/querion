@@ -117,9 +117,6 @@ internal sealed class OraSession : IDisposable
 
     public bool IsOpen => isOpen;
 
-    /// <summary>Quem está na rede não consegue ler a conversa.</summary>
-    public bool IsEncrypted => usesTls || stream.Cipher is { Encrypts: true };
-
     /// <summary>Há uma alteração não gravada nem desfeita.</summary>
     public bool HasTransaction { get; private set; }
 
@@ -484,12 +481,13 @@ internal sealed class OraSession : IDisposable
     private bool IsLocal => Network.IsLocal(((IPEndPoint)socket.RemoteEndPoint!).Address);
 
     /// <summary>
-    /// Sem criptografia, só continua se o usuário aceitar. A senha nunca vai aberta, e nesta hora ela ainda não foi usada.
+    /// Sem uma boa criptografia, só continua se o usuário aceitar. A senha nunca vai aberta, e nesta hora ela ainda não foi usada.
     /// </summary>
     private void RequireSafeNetwork()
     {
-        if (IsEncrypted || options.AllowsUnencrypted || IsLocal) return;
-        throw new OraConnectionException(OraProblem.Unencrypted, "A conexão com este servidor não é criptografada.");
+        if (usesTls || options.AllowsUnencrypted || IsLocal) return;
+        if (stream.Cipher is not { Encrypts: true }) throw new OraConnectionException(OraProblem.Unencrypted, "A conexão com este servidor não é criptografada.");
+        if (stream.Cipher.HasShortKey) throw new OraConnectionException(OraProblem.WeakEncryption, "A chave deste servidor é curta demais.");
     }
 
     private void SendConnect(string descriptor, byte flags)

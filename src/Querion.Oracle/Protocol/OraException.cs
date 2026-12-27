@@ -46,6 +46,9 @@ internal enum OraProblem
     /// <summary>A conexão não tem criptografia.</summary>
     Unencrypted,
 
+    /// <summary>A conexão tem criptografia, mas com uma chave curta demais.</summary>
+    WeakEncryption,
+
     /// <summary>O servidor exige um tipo de criptografia que o programa não tem.</summary>
     IncompatibleEncryption,
 

@@ -50,6 +50,9 @@ internal sealed class FakeOracle : IDisposable
 
     public OraIntegrity Integrity { get; set; }
 
+    /// <summary>Usa números de 512 bits, como o Oracle 11.</summary>
+    public bool HasShortKey { get; set; }
+
     /// <summary>Erro devolvido na negociação, como 12660.</summary>
     public int Error { get; set; }
 
@@ -104,15 +107,25 @@ internal sealed class FakeOracle : IDisposable
                 {
                     try
                     {
+                        if (HasTls && !StartsTls(client)) return;
                         Talk(new Recorder(new NetworkStream(client), network));
                     }
-                    catch (Exception error) when (error is IOException or AuthenticationException or ObjectDisposedException)
+                    catch (Exception error) when (error is IOException or SocketException or AuthenticationException or ObjectDisposedException)
                     {
                         // O programa desistiu.
                     }
                 }
             });
         }
+    }
+
+    /// <summary>Uma porta TCPS de verdade desliga na hora quando a conversa começa aberta.</summary>
+    private static bool StartsTls(Socket client)
+    {
+        const byte handshake = 0x16;
+
+        var first = new byte[1];
+        return client.Receive(first, SocketFlags.Peek) == 1 && first[0] == handshake;
     }
 
     private void Talk(Stream connection)
@@ -168,7 +181,7 @@ internal sealed class FakeOracle : IDisposable
             return null;
         }
 
-        var primeBytes = OraLogin.FromHex(Prime);
+        var primeBytes = OraLogin.FromHex(HasShortKey ? Prime.Substring(0, 128) : Prime);
         var prime = OraNegotiation.Number(primeBytes);
         var secret = OraNegotiation.Number(OraNegotiation.Random(48));
         var seed = OraNegotiation.Random(32);

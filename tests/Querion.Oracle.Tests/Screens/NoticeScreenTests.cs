@@ -2,6 +2,7 @@ using System;
 using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Querion.Core.Drivers;
+using Querion.Oracle.Protocol;
 using Querion.Tests.Screens;
 
 namespace Querion.Oracle.Tests.Screens;
@@ -23,6 +24,7 @@ public sealed class NoticeScreenTests
     public void Conexao_sem_servico_sem_criptografia_e_com_certificado_desconhecido(float zoom, string suffix)
     {
         using var open = new FakeOracle { RefusesNegotiation = true };
+        using var weak = new FakeOracle { Encryption = OraEncryption.Aes256, Integrity = OraIntegrity.Sha1, HasShortKey = true };
         using var secure = new FakeOracle { HasTls = true };
         ScreenTest.Run(new OracleProvider(), async screen =>
         {
@@ -39,6 +41,9 @@ public sealed class NoticeScreenTests
 
             screen.Find<TextBox>("Serviço").Text = "EXEMPLO";
             await RefuseAsync("Esta conexão não usa criptografia", "ora-3-sem-criptografia");
+
+            server.Text = $"127.0.0.1:{weak.Port}";
+            await RefuseAsync("A criptografia deste servidor é fraca", "ora-3-criptografia-fraca");
 
             server.Text = $"tcps://127.0.0.1:{secure.Port}";
             await RefuseAsync("Não foi possível confirmar a identidade deste servidor", "ora-3-certificado");

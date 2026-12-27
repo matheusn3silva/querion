@@ -31,6 +31,9 @@ internal sealed class OraCipher : IDisposable
 {
     private const int BlockLength = 16;
 
+    /// <summary>Com menos de 1024 bits, dá para descobrir o segredo a partir da conversa gravada.</summary>
+    private const int SafeLength = 128;
+
     private readonly Aes? aes;
     private readonly HashAlgorithm? hash;
     private readonly MaskMaker? maker;
@@ -44,6 +47,7 @@ internal sealed class OraCipher : IDisposable
     public OraCipher(OraEncryption encryption, OraIntegrity integrity, byte[] secret, byte[] seed, bool isServer = false)
     {
         this.isServer = isServer;
+        HasShortKey = secret.Length < SafeLength;
         if (encryption != OraEncryption.None)
         {
             aes = CreateAes(secret.Take(encryption switch { OraEncryption.Aes128 => 16, OraEncryption.Aes192 => 24, _ => 32 }).ToArray(), new byte[BlockLength]);
@@ -66,6 +70,9 @@ internal sealed class OraCipher : IDisposable
 
     /// <summary>O conteúdo vai cifrado, e não só com a prova de que não mudou.</summary>
     public bool Encrypts => aes is not null;
+
+    /// <summary>O segredo saiu de números curtos, como no Oracle 11. Por mais forte que seja o AES, a proteção é fraca.</summary>
+    public bool HasShortKey { get; }
 
     /// <summary>Quanto o conteúdo pode crescer.</summary>
     public int Overhead => ((hash?.HashSize ?? 0) / 8) + BlockLength + 1;

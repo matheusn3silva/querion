@@ -48,14 +48,16 @@ public sealed class NetworkTests : OracleTest
                 Assert.AreEqual("Este servidor exige uma criptografia que o Querion não tem", await TestServer.FailToConnectAsync(settings));
                 break;
             default:
-                CheckKey(settings);
-                await CheckAsync(settings, "tcp", isNative: true);
+                // O Oracle 11 combina a chave com números curtos, e a tela avisa.
+                var isWeak = ReadKeyBits(settings.AllowingUnencrypted()) < 1024;
+                if (isWeak) Assert.AreEqual("A criptografia deste servidor é fraca", await TestServer.FailToConnectAsync(settings));
+                await CheckAsync(isWeak ? settings.AllowingUnencrypted() : settings, "tcp", isNative: true);
                 break;
         }
     }
 
     /// <summary>Lê, na resposta do servidor, o tamanho dos números que combinam a chave.</summary>
-    private void CheckKey(ConnectionSettings settings)
+    private int ReadKeyBits(ConnectionSettings settings)
     {
         using (TestServer.Open(settings))
         {
@@ -65,6 +67,7 @@ public sealed class NetworkTests : OracleTest
             stream.ReadPacket();
             var bits = OraNegotiation.Read(stream)[3][5].Length * 8;
             TestContext.WriteLine($"Chave combinada com {bits} bits");
+            return bits;
         }
     }
 

@@ -105,6 +105,21 @@ public sealed class EncryptionTests
     }
 
     [TestMethod]
+    public void Com_chave_curta_avisa_e_ainda_assim_usa_a_criptografia()
+    {
+        using var server = new FakeOracle { Encryption = OraEncryption.Aes256, Integrity = OraIntegrity.Sha1, HasShortKey = true };
+        var refused = Fail(server);
+        var described = new OracleProvider().Describe(refused, null);
+        Assert.AreEqual("A criptografia deste servidor é fraca", described.Title);
+        Assert.AreEqual(DatabaseErrorKind.Unencrypted, described.Kind);
+        Assert.IsNull(server.Greeting);
+
+        Assert.IsNotInstanceOfType<OraConnectionException>(Fail(server, settings => settings.AllowingUnencrypted()));
+        Assert.AreEqual("Querion", server.Greeting);
+        Assert.DoesNotContain("\u0001\u0006\0Querion", server.Network, "A mensagem passou aberta.");
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void No_TCPS_confere_o_certificado(bool restartsTls)

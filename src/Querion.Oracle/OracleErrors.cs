@@ -42,6 +42,12 @@ internal static class OracleErrors
                 + "confia nesta rede.",
             "",
             kind: DatabaseErrorKind.Unencrypted),
+        OraProblem.WeakEncryption => new(
+            "A criptografia deste servidor é fraca",
+            "Ele é antigo e usa uma chave curta. Alguém na mesma rede, com bastante recurso, poderia ler os comandos e os resultados. "
+                + "Continue só se você confia nesta rede.",
+            "",
+            kind: DatabaseErrorKind.Unencrypted),
         OraProblem.UntrustedCertificate => new(
             "Não foi possível confirmar a identidade deste servidor",
             "Isso é comum em servidores internos, que usam um certificado próprio. Mas também pode ser outro computador se "
