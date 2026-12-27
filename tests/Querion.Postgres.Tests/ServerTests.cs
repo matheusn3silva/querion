@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Querion.Core;
 using Querion.Core.Execution;
+using Querion.Core.Drivers;
 using Querion.Postgres.Protocol;
 using Querion.Postgres.Sql;
 
@@ -25,7 +26,7 @@ public sealed class ServerTests
     public static void Exige_o_servidor(TestContext context) => TestServer.Require();
 
     [TestCleanup]
-    public void Volta_ao_normal() => PgSocket.TrustsThisComputer = true;
+    public void Volta_ao_normal() => Network.TrustsThisComputer = true;
 
     [TestMethod]
     [DataRow("true", "true")]
@@ -294,7 +295,7 @@ public sealed class ServerTests
         }
 
         // Visto como um servidor da rede, com ou sem criptografia, o programa avisa antes.
-        PgSocket.TrustsThisComputer = false;
+        Network.TrustsThisComputer = false;
         Assert.AreEqual(
             hasTls ? "Não foi possível confirmar a identidade deste servidor" : "Este servidor não usa criptografia",
             await FailToConnectAsync(TestServer.Settings()));

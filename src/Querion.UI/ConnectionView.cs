@@ -39,8 +39,8 @@ internal sealed class ConnectionView : Panel
     private readonly Label heading = new() { AutoSize = true, Font = Theme.Fonts.Heading };
     private readonly Label serverLabel = CreateLabel("Servidor");
     private readonly FieldBox server = new("Servidor");
-    private readonly Label databaseLabel = CreateLabel("Banco (opcional)");
-    private readonly FieldBox database = new("Banco");
+    private readonly Label databaseLabel = CreateLabel("");
+    private readonly FieldBox database = new("");
     private readonly Label authenticationLabel = CreateLabel("Entrar com");
     private readonly RadioButton windowsAccount = new() { AutoSize = true, Checked = true, Text = "Usuário do Windows" };
     private readonly RadioButton databaseAccount = new() { AutoSize = true };
@@ -83,6 +83,7 @@ internal sealed class ConnectionView : Panel
     private ConnectionSettings? unconfirmed;
     private DatabaseError? error;
     private bool isFilling;
+    private bool isArranging;
 
     public ConnectionView(IDatabaseProvider provider, ConnectionStore store, IPasswordProtector protector)
     {
@@ -100,6 +101,8 @@ internal sealed class ConnectionView : Panel
         databaseAccount.Text = $"Usuário do {product.Name}";
         originalLabel.Text = $"Mensagem original do {product.Name}";
         server.Hint = product.ServerHint;
+        databaseLabel.Text = database.Box.AccessibleName = product.DatabaseField;
+        database.Hint = product.DatabaseHint;
         if (!product.AcceptsWindowsAccount)
         {
             databaseAccount.Checked = true;
@@ -456,7 +459,22 @@ internal sealed class ConnectionView : Panel
 
     private void LayoutForm()
     {
-        if (form.Width == 0 || isFilling) return;
+        if (form.Width == 0 || isFilling || isArranging) return;
+        isArranging = true;
+
+        // Mover os campos pode fazer a barra de rolagem aparecer ou sumir, e aí a largura já é outra.
+        for (var i = 0; i < 3; i++)
+        {
+            var available = form.ClientSize.Width;
+            ArrangeForm();
+            if (form.ClientSize.Width == available) break;
+        }
+
+        isArranging = false;
+    }
+
+    private void ArrangeForm()
+    {
         var width = Dpi.Px(480);
         var gap = Dpi.Px(14);
         var half = (width - gap) / 2;

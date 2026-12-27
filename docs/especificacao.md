@@ -1,6 +1,6 @@
 # Especificação do Querion
 
-Descreve a versão para SQL Server. O que muda no PostgreSQL está em [uma seção própria](#o-que-muda-no-postgresql).
+Descreve a versão para SQL Server. O que muda está em seções próprias: [PostgreSQL](#o-que-muda-no-postgresql) e [Oracle](#o-que-muda-no-oracle).
 
 ## Para que serve
 
@@ -128,6 +128,25 @@ As telas, os atalhos, as abas e o fluxo de confirmação são os mesmos.
 | Outros `SET` | Aviso e fluxo normal |
 | Comandos do `psql`, como `\d` | Recusados, com explicação |
 | Conexões salvas | Arquivo separado do SQL Server |
+
+## O que muda no Oracle
+
+Vale o que está acima para o PostgreSQL sobre `SELECT` que altera dados, comandos de transação e conexões salvas. O resto:
+
+| Assunto | No Oracle |
+|---|---|
+| Versão | 11.2 em diante |
+| Login | Só usuário e senha do Oracle. O usuário `SYS` não entra |
+| Servidor | Aceita porta, como `servidor-exemplo:1521`. Sem ela, usa 1521 |
+| Serviço | Obrigatório, no campo próprio ou depois da barra, como `servidor-exemplo:1521/ORCL` |
+| Criptografia | Ainda não há. Fora do próprio computador, avisa com **Cancelar** (padrão) e **Conectar mesmo assim**. A senha nunca vai aberta |
+| Lista de bancos | Mostra os esquemas. Escolher um muda onde o servidor procura as tabelas |
+| Separação dos comandos | Ponto e vírgula. Um bloco de PL/SQL só termina em uma linha com `/` ou no fim do script |
+| Bloco `BEGIN ... END` e `CALL` | Avisa que não dá para prever o efeito; depois, o fluxo normal. Um `COMMIT` ou comando de estrutura escrito no bloco é bloqueado |
+| Procedure com `COMMIT` | O servidor recusa e nada é gravado |
+| `ALTER SESSION` | Só `CURRENT_SCHEMA` e as opções `NLS_*`, uma por comando. As outras são bloqueadas |
+| Faixa de confirmação | Diz o esquema da tabela alterada. Se ela for de outro banco, diz o nome do link |
+| Comandos do SQL*Plus, como `EXEC` e `SET SERVEROUTPUT` | Recusados, com explicação |
 
 ## Critérios de aceite
 

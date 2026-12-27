@@ -13,6 +13,7 @@ internal interface IDatabaseProvider
     DatabaseProduct Product { get; }
 
     /// <summary>Abre uma conexão. Avisos do servidor vão para <paramref name="onMessage"/>.</summary>
+    /// <param name="database">Banco em uso antes de a conexão cair, ou nulo para o que está em <paramref name="settings"/>.</param>
     Task<DbConnection> OpenAsync(ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token);
 
     /// <summary>Bancos que o usuário pode abrir.</summary>

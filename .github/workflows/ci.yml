@@ -47,11 +47,15 @@ jobs:
           dotnet test tests/Querion.SqlServer.Tests -c Release --no-build --logger "console;verbosity=detailed"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet test tests/Querion.Postgres.Tests -c Release --no-build --logger "console;verbosity=detailed"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Sem servidor aqui: o que precisa de um Oracle roda em oracle.yml.
+          dotnet test tests/Querion.Oracle.Tests -c Release --no-build
 
       - name: Verificar cada .exe
         run: |
           ./scripts/verificar-exe.ps1 -Pasta src/Querion.SqlServer/bin/Release/net462 -Versao $env:VERSAO
           ./scripts/verificar-exe.ps1 -Pasta src/Querion.Postgres/bin/Release/net462 -Versao $env:VERSAO
+          ./scripts/verificar-exe.ps1 -Pasta src/Querion.Oracle/bin/Release/net462 -Versao $env:VERSAO
 
       - name: Medir abertura, memória e uso com um banco
         run: |
@@ -78,6 +82,13 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: src/Querion.Postgres/bin/Release/net462/Querion-PostgreSQL.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Guardar o .exe do Oracle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: src/Querion.Oracle/bin/Release/net462/Querion-Oracle.exe
           archive: false
           if-no-files-found: error
 
@@ -110,6 +121,7 @@ jobs:
         run: |
           ./scripts/verificar-exe.ps1 -Pasta src/Querion.SqlServer/bin/Release/net462
           ./scripts/verificar-exe.ps1 -Pasta src/Querion.Postgres/bin/Release/net462
+          ./scripts/verificar-exe.ps1 -Pasta src/Querion.Oracle/bin/Release/net462
 
       - name: Medir abertura, memória e uso com um banco
         run: |

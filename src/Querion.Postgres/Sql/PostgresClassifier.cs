@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Querion.Core.Sql;
 
@@ -12,32 +11,26 @@ namespace Querion.Postgres.Sql;
 /// Aqui basta olhar o começo do comando: dois comandos só se separam com ponto e vírgula, e o servidor recusa dois
 /// no mesmo envio. E um SELECT roda em transação somente leitura, então um erro daqui não chega a alterar dados.
 /// </remarks>
-internal sealed class PostgresClassifier
+internal sealed class PostgresClassifier : StatementReader
 {
-    private readonly string sql;
-    private readonly List<SqlToken> tokens;
-    private readonly List<SqlStatement> statements = [];
-
     private PostgresClassifier(string sql)
+        : base(sql, PostgresLexer.Tokenize(sql))
     {
-        this.sql = sql;
-        tokens = PostgresLexer.Tokenize(sql)
-            .FindAll(token => token.IsDoubtful || token.Kind is not (SqlTokenKind.Whitespace or SqlTokenKind.Comment));
     }
 
     /// <param name="sql">Um comando só, sem o ponto e vírgula do fim.</param>
     public static IReadOnlyList<SqlStatement> Classify(string sql)
     {
         var classifier = new PostgresClassifier(sql);
-        if (classifier.tokens.Count > 0) classifier.ReadCommand(0, classifier.tokens.Count, isNested: false);
-        return classifier.statements;
+        if (classifier.Tokens.Count > 0) classifier.ReadCommand(0, classifier.Tokens.Count, isNested: false);
+        return classifier.Statements;
     }
 
     /// <summary>Lê o comando que ocupa os pedaços de <paramref name="first"/> até antes de <paramref name="end"/>.</summary>
     /// <param name="isNested">Está dentro da lista de um WITH.</param>
     private void ReadCommand(int first, int end, bool isNested)
     {
-        var doubtful = tokens.FindIndex(first, end - first, token => token.IsDoubtful);
+        var doubtful = Tokens.FindIndex(first, end - first, token => token.IsDoubtful);
         var command = WordAt(first) == "WITH" ? ReadWithList(first, end) : first;
         while (command >= 0 && IsSymbol(command, '(')) command++;
         if (doubtful >= 0 || command < 0 || command >= end)
@@ -103,8 +96,8 @@ internal sealed class PostgresClassifier
         }
 
         var missingWhere = word is "UPDATE" or "DELETE" && FindReserved("WHERE", command, end, anyDepth: false) < 0;
-        statements.Add(new SqlStatement(
-            SqlStatementKind.DataChange, word, tokens[command].Start, missingWhere, NameAt(name, end), hidesRows: isNested));
+        Add(new SqlStatement(
+            SqlStatementKind.DataChange, word, Tokens[command].Start, missingWhere, NameAt(name, end), hidesRows: isNested));
     }
 
     /// <summary>
@@ -150,74 +143,5 @@ internal sealed class PostgresClassifier
                 Add(SqlStatementKind.Unknown, "SET", command);
                 break;
         }
-    }
-
-    private void Add(SqlStatementKind kind, string command, int index) => statements.Add(new SqlStatement(kind, command, tokens[index].Start));
-
-    /// <summary>
-    /// Procura uma palavra reservada. Depois de AS ou de ponto, ela é só um nome, como em "SELECT 1 AS where".
-    /// </summary>
-    private int FindReserved(string word, int start, int end, bool anyDepth)
-    {
-        var depth = 0;
-        for (var i = start; i < end; i++)
-        {
-            if (IsSymbol(i, '(')) depth++;
-            else if (IsSymbol(i, ')')) depth--;
-            else if ((depth <= 0 || anyDepth) && WordAt(i) == word && WordAt(i - 1) != "AS" && !IsSymbol(i - 1, '.')) return i;
-        }
-
-        return -1;
-    }
-
-    /// <summary>O parêntese que fecha o da posição, ou -1.</summary>
-    private int FindClose(int open, int end)
-    {
-        var depth = 0;
-        for (var i = open; i < end; i++)
-        {
-            if (IsSymbol(i, '(')) depth++;
-            else if (IsSymbol(i, ')') && --depth == 0) return i;
-        }
-
-        return -1;
-    }
-
-    /// <summary>O nome como foi escrito, com o esquema, sem as aspas. Ou nulo.</summary>
-    private string? NameAt(int index, int end)
-    {
-        if (index >= end || !IsName(index)) return null;
-        var name = Unquote(index);
-        while (IsSymbol(index + 1, '.') && IsName(index + 2) && index + 2 < end)
-        {
-            index += 2;
-            name += "." + Unquote(index);
-        }
-
-        return name;
-    }
-
-    private string Unquote(int index)
-    {
-        var token = tokens[index];
-        var text = sql.Substring(token.Start, token.Length);
-        if (token.Kind != SqlTokenKind.QuotedName || text[0] != '"') return text;
-        return text.Substring(1, text.Length - 2).Replace("\"\"", "\"");
-    }
-
-    private bool IsName(int index) => index < tokens.Count && tokens[index].Kind is SqlTokenKind.Word or SqlTokenKind.QuotedName;
-
-    private bool IsSymbol(int index, char symbol) =>
-        index >= 0 && index < tokens.Count && tokens[index].Kind == SqlTokenKind.Symbol && sql[tokens[index].Start] == symbol;
-
-    /// <summary>A palavra em maiúsculas, ou texto vazio quando não é uma palavra.</summary>
-    private string WordAt(int index) =>
-        index < 0 || index >= tokens.Count || tokens[index].Kind != SqlTokenKind.Word ? "" : TextAt(index).ToUpperInvariant();
-
-    private string TextAt(int index)
-    {
-        const int maximum = 30;
-        var token = tokens[index];
-        return token.Length <= maximum ? sql.Substring(token.Start, token.Length) : sql.Substring(token.Start, maximum) + "…";
     }
 }

@@ -26,7 +26,7 @@ internal sealed class SqlServerProvider : IDatabaseProvider
     public async Task<DbConnection> OpenAsync(
         ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token)
     {
-        var connection = CreateConnection(settings, database);
+        var connection = CreateConnection(settings, database ?? settings.Database);
         try
         {
             try
