@@ -75,7 +75,9 @@ public sealed class PostgresScreenTests
                 await screen.ExecuteAsync($"SELECT id,\r\n  nome_errado\r\nFROM {Table}");
                 await screen.CaptureAsync(Name("pg-4-erro", zoom));
                 Assert.AreEqual("A coluna “nome_errado” não existe", screen.Messages.Title);
-                Assert.IsFalse(screen.Messages.HasScrollBar);
+
+                // Com 150%, a tela do GitHub Actions encolhe a janela, e o texto pode não caber.
+                if (zoom == 1) Assert.IsFalse(screen.Messages.HasScrollBar);
 
                 await screen.ExecuteAsync($"SELECT fecha_mes{TestServer.Suffix}()");
                 await screen.CaptureAsync(Name("pg-5-select-que-altera", zoom));
