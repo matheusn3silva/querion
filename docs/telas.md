@@ -1,6 +1,6 @@
 # Telas do Querion
 
-Referência visual da versão 1.0. As imagens estão em `docs/telas/`, em 1120 × 700 pixels, com zoom de 100%.
+Referência visual. As imagens são da versão 1.0 e estão em `docs/telas/`, em 1120 × 700 pixels, com zoom de 100%.
 
 Vale a intenção, não o pixel: use controles do Windows Forms, sem imitar sombra ou canto arredondado. Se algo aqui contrariar `docs/especificacao.md`, pare e pergunte ao dono.
 
@@ -37,6 +37,8 @@ De cima para baixo, em pixels a 100%:
 
 - **A tela de conexão vive dentro de uma aba**, chamada "Nova conexão". Ao conectar, a mesma aba vira consulta. O botão "Trocar conexão" deixa de existir.
 - O nome da aba é `conexão · usuário`. Da segunda em diante, com a mesma conexão, recebe `(2)`, `(3)`.
+- O painel de tabelas e scripts fica à esquerda, entre as abas e o rodapé, com 280 de largura, ajustável. Ele só aparece em aba conectada, com o traço da cor da conexão em cima.
+- Na barra de comandos, os botões Tabelas, Scripts e Atalhos ficam à direita. Em janela estreita, somem um a um; as teclas continuam funcionando.
 - O botão **+** abre uma aba "Nova conexão". Quando as abas não couberem na largura, role a faixa; não quebre em duas linhas.
 
 ## Cor de cada conexão

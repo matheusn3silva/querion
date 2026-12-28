@@ -79,6 +79,7 @@ internal sealed class MainForm : Form
         scripts.OpenRequested += name => _ = OpenScriptAsync(name);
         scripts.InsertRequested += name => _ = InsertScriptAsync(name);
         scripts.SaveRequested += () => _ = SaveScriptAsync(asksName: true);
+        scripts.ShortcutsRequested += ConfigureShortcuts;
         scripts.Failed += error => active?.Query?.ShowProblem(error);
 
         Controls.Add(body);

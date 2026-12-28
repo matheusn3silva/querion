@@ -38,9 +38,12 @@ internal sealed class ScriptsView : Panel
         var bottom = new Panel { BackColor = Theme.Background, Dock = DockStyle.Bottom, Height = Dpi.Px(66) };
         var change = new FlatButton("Trocar a pasta…") { Height = Dpi.Px(26), Location = new Point(Dpi.Px(8), Dpi.Px(32)) };
         change.Click += (_, _) => ChangeFolder();
+        var keys = new FlatButton("Atalhos…") { Height = change.Height, Location = new Point(change.Right + Dpi.Px(8), change.Top) };
+        keys.Click += (_, _) => ShortcutsRequested?.Invoke();
         path.SetBounds(Dpi.Px(6), Dpi.Px(9), Dpi.Px(200), Dpi.Px(18));
         bottom.Controls.Add(path);
         bottom.Controls.Add(change);
+        bottom.Controls.Add(keys);
         bottom.Resize += (_, _) => path.Width = bottom.Width - Dpi.Px(12);
 
         Controls.Add(message);
@@ -68,6 +71,8 @@ internal sealed class ScriptsView : Panel
     public event Action<string>? InsertRequested;
 
     public event Action? SaveRequested;
+
+    public event Action? ShortcutsRequested;
 
     /// <summary>Algo com os arquivos não deu certo.</summary>
     public event Action<DatabaseError>? Failed;

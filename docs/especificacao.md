@@ -6,7 +6,7 @@ Descreve a versão para SQL Server. O que muda está em seções próprias: [Pos
 
 Você está no servidor de um cliente sem SSMS e precisa consultar ou corrigir um dado agora. Copia um `.exe`, abre, conecta e resolve.
 
-**Fora da versão 1.0:** árvore de bancos e tabelas, criação ou alteração de tabelas, backup, plano de execução, edição direto na grade, autocompletar, tema escuro.
+**Fora:** criação ou alteração de tabelas, backup, plano de execução, edição direto na grade, autocompletar, tema escuro.
 
 ## Tela
 
@@ -42,7 +42,13 @@ O desenho de cada tela está em [telas.md](telas.md).
 | Ctrl+Shift+T | Nova aba com outra conexão |
 | Ctrl+W | Fecha a aba |
 | Ctrl+Tab e Ctrl+Shift+Tab | Próxima aba e aba anterior |
+| F8 | Mostra ou esconde as tabelas |
+| F9 | Mostra ou esconde os scripts salvos |
+| Ctrl+S | Salva o script |
+| Ctrl+E | Exporta o resultado para CSV |
 | Ctrl+C e Ctrl+Shift+C, na grade | Copia as células, sem e com cabeçalho |
+
+O botão **Atalhos** troca essas teclas, menos as da grade, e liga uma tecla a um script salvo. Teclas que o editor ou o Windows já usam são recusadas, e uma tecla nunca fica com duas ações. As trocas valem para os três programas; as teclas de scripts, só para o programa em que foram criadas.
 
 ## Conexão
 
@@ -67,6 +73,24 @@ O desenho de cada tela está em [telas.md](telas.md).
 - Aceita vários resultados e scripts com `GO`.
 - `NULL` aparece diferente de texto vazio.
 - Copia células com ou sem cabeçalho e exporta para CSV em UTF-8. A cópia e o arquivo levam o valor inteiro, mesmo quando a grade o mostra encurtado.
+
+## Tabelas
+
+Um painel à esquerda, fechado ao abrir o programa, mostra o que há no servidor.
+
+- Bancos, tabelas, views, procedures, functions, triggers e, onde existem, packages e sequences. Em cada tabela, as colunas, as chaves, os índices e as triggers.
+- Cada pasta só é lida quando o usuário a abre. F5 lê de novo. O filtro procura em tudo que já foi lido.
+- Enter ou dois cliques em uma tabela ou view mostram as primeiras 1.000 linhas. Em uma procedure, function, package ou trigger, abrem o código, sem executar.
+- O texto do usuário nunca é trocado. Se a aba já tem algo escrito, abre outra com a mesma conexão.
+- A árvore usa uma conexão própria, que só lê e nunca entra na transação do usuário. Todas as abas da mesma conexão usam a mesma árvore.
+- O servidor mostra a cada usuário só o que ele pode ver.
+
+## Scripts salvos
+
+- Ctrl+S salva o texto da aba com um nome. O painel Scripts lista, abre, renomeia e exclui.
+- **Abrir um script só o escreve no editor.** Quem executa é o usuário, com as mesmas regras de confirmação.
+- São arquivos `.sql` comuns, em UTF-8, em uma pasta que o usuário pode trocar, inclusive por uma no pen drive. Cada programa tem a sua pasta.
+- Salvar por cima de outro script pergunta antes.
 
 ## Alterações de dados
 
@@ -140,7 +164,7 @@ Vale o que está acima para o PostgreSQL sobre `SELECT` que altera dados, comand
 | Servidor | Aceita porta, como `servidor-exemplo:1521`. Sem ela, usa 1521. Com `tcps://` antes do nome, usa TCPS, na porta 2484 |
 | Serviço | Obrigatório, no campo próprio ou depois da barra, como `servidor-exemplo:1521/ORCL` |
 | Criptografia | Pedida sempre. Se o servidor recusar ou se ela for fraca, avisa, com **Cancelar** (padrão) e **Conectar mesmo assim**. No TCPS, valida o certificado. A senha nunca vai aberta |
-| Lista de bancos | Mostra os esquemas. Escolher um muda onde o servidor procura as tabelas |
+| Lista de bancos e árvore de tabelas | Mostram os esquemas. Escolher um muda onde o servidor procura as tabelas |
 | Separação dos comandos | Ponto e vírgula. Um bloco de PL/SQL só termina em uma linha com `/` ou no fim do script |
 | Bloco `BEGIN ... END` e `CALL` | Avisa que não dá para prever o efeito; depois, o fluxo normal. Um `COMMIT` ou comando de estrutura escrito no bloco é bloqueado |
 | Procedure com `COMMIT` | O servidor recusa e nada é gravado |
@@ -158,6 +182,6 @@ Vale o que está acima para o PostgreSQL sobre `SELECT` que altera dados, comand
 | Cancelar consulta longa | Tela livre em até 1 segundo |
 | 5 abas com 3 usuários diferentes | Sem mistura de conexão |
 | Rodar sem administrador | Sim |
-| Arquivos deixados no computador | Só as conexões que o usuário mandou salvar |
+| Arquivos deixados no computador | Só o que o usuário mandou salvar: conexões, scripts e atalhos |
 
 As metas de tempo e memória são ponto de partida. Meça na fase 1 e ajuste com o dono se alguma não for realista.

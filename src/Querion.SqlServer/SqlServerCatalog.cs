@@ -54,17 +54,19 @@ internal sealed class SqlServerCatalog : DatabaseCatalog
             """,
         CatalogKind.Keys =>
             $"""
-            SELECT '', k.name, CASE k.type WHEN 'PK' THEN N'PK (' ELSE N'única (' END + {ColumnsOf("i.object_id", "i.index_id")} + N')', ''
+            SELECT '', x.name, x.detail, '' FROM (
+            SELECT CASE k.type WHEN 'PK' THEN 1 ELSE 2 END AS place, k.name,
+                CASE k.type WHEN 'PK' THEN N'PK (' ELSE N'única (' END + {ColumnsOf("i.object_id", "i.index_id")} + N')' AS detail
             FROM sys.key_constraints k JOIN sys.indexes i ON i.object_id = k.parent_object_id AND i.index_id = k.unique_index_id
             WHERE k.parent_object_id = {NumberOf(folder.Table)}
             UNION ALL
-            SELECT '', f.name, N'FK (' + STUFF((SELECT N', ' + COL_NAME(c.parent_object_id, c.parent_column_id)
+            SELECT 3, f.name, N'FK (' + STUFF((SELECT N', ' + COL_NAME(c.parent_object_id, c.parent_column_id)
                     FROM sys.foreign_key_columns c WHERE c.constraint_object_id = f.object_id ORDER BY c.constraint_column_id
                     FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, N'')
-                + N') -> ' + s.name + N'.' + o.name, ''
+                + N') -> ' + s.name + N'.' + o.name
             FROM sys.foreign_keys f JOIN sys.objects o ON o.object_id = f.referenced_object_id JOIN sys.schemas s ON s.schema_id = o.schema_id
-            WHERE f.parent_object_id = {NumberOf(folder.Table)}
-            ORDER BY 3 DESC, 2
+            WHERE f.parent_object_id = {NumberOf(folder.Table)}) x
+            ORDER BY x.place, x.name
             """,
         CatalogKind.Indexes =>
             $"""

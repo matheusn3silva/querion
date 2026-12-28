@@ -26,8 +26,8 @@ internal sealed class PostgresCatalog : DatabaseCatalog
 
     /// <summary>Reservadas que o editor não destaca.</summary>
     private static readonly HashSet<string> Reserved = new(
-        ("analyse analyze asymmetric authorization binary both check collation concurrently current_catalog current_role current_schema " +
-         "deferrable do foreign freeze initially leading localtime localtimestamp placing primary session_user symmetric system_user " +
+        ("analyse analyze asymmetric authorization binary both check collation concurrently current_catalog current_role current_schema current_time " +
+         "deferrable do foreign freeze initially leading localtime localtimestamp overlaps placing primary session_user symmetric system_user " +
          "tablesample trailing user variadic verbose").Split(' '),
         StringComparer.Ordinal);
 

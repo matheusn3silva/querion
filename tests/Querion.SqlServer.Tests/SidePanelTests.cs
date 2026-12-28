@@ -237,7 +237,9 @@ public sealed class SidePanelTests
                 screen.Editor.Text = "SELECT 'do script'";
                 await SaveAsync(screen, "Pedidos do dia");
 
-                screen.Button("Atalhos").PerformClick();
+                // Em uma tela pequena com zoom, o botão da barra não cabe. O do painel está sempre lá.
+                screen.Press(Keys.F9);
+                screen.FindInWindow<Button>("Atalhos…").PerformClick();
                 await ScreenTest.WaitAsync(() => ScreenTest.Window<ShortcutsDialog>() is { Visible: true });
                 var dialog = ScreenTest.Window<ShortcutsDialog>()!;
                 var list = ScreenTest.FindIn<PairList>(dialog, "Atalhos");
@@ -251,6 +253,7 @@ public sealed class SidePanelTests
                 await screen.CaptureAsync(Name("26-atalhos", zoom), dialog);
                 ScreenTest.FindIn<Button>(dialog, "Salvar").PerformClick();
                 await ScreenTest.WaitAsync(() => ScreenTest.Window<ShortcutsDialog>() is null);
+                screen.Press(Keys.F9);
 
                 screen.Editor.Text = "SELECT 1";
                 screen.Press(Keys.F5);
@@ -273,7 +276,11 @@ public sealed class SidePanelTests
         ScreenTest.Run(database, async screen =>
         {
             await screen.ConnectAsync("servidor-exemplo", "vendas");
+            screen.SetClientSize(1000, 600);
             Assert.IsTrue(screen.Button("Atalhos").Visible);
+            screen.Button("Atalhos").PerformClick();
+            await ScreenTest.WaitAsync(() => ScreenTest.Window<ShortcutsDialog>() is { Visible: true });
+            ScreenTest.Window<ShortcutsDialog>()!.Close();
             screen.SetClientSize(640, 420);
             Assert.IsFalse(screen.Button("Atalhos").Visible);
             await OpenTablesAsync(screen);
