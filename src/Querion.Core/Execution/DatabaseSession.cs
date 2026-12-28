@@ -5,6 +5,7 @@ using System.Data.Common;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using Querion.Core.Catalog;
 using Querion.Core.Sql;
 
 namespace Querion.Core.Execution;
@@ -117,7 +118,11 @@ internal sealed class DatabaseSession : IDisposable
     }
 
     /// <summary>Outra sessão com os mesmos dados. Só conecta quando executar algo.</summary>
-    public DatabaseSession Clone() => new(provider, Settings, null, Database, Databases);
+    /// <param name="database">Banco em que ela começa, ou nulo para o desta.</param>
+    public DatabaseSession Clone(string? database = null) => new(provider, Settings, null, database ?? Database, Databases);
+
+    /// <summary>Conexão da árvore de tabelas, com os mesmos dados. Também só conecta quando precisar.</summary>
+    public CatalogSession CreateCatalog() => new(provider, Settings);
 
     /// <summary>
     /// Fecha a conexão parada há mais tempo que o limite. A próxima execução reconecta. Não fecha se isso

@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Querion.Core;
 using Querion.Core.Execution;
 using Querion.Core.Sql;
 
@@ -42,6 +43,9 @@ internal sealed class QueryView : Panel
     private readonly Footer footer = new();
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 100 };
     private readonly System.Windows.Forms.Timer countdown = new() { Interval = 250 };
+    private readonly FlatButton tables = new("Tabelas") { TabStop = false };
+    private readonly FlatButton scripts = new("Scripts") { TabStop = false };
+    private readonly FlatButton shortcuts = new("Atalhos") { TabStop = false };
     private readonly ConfirmationBand band;
     private readonly Panel toolbar;
 
@@ -58,6 +62,9 @@ internal sealed class QueryView : Panel
 
     /// <summary>Esperando algo que não é uma execução: o aviso, a troca de banco ou a decisão.</summary>
     private bool isBusy;
+
+    /// <summary>Texto que o programa escreveu e que pode dar lugar a outro, ou nulo.</summary>
+    private string? disposableText;
 
     public QueryView(OpenedConnection connection)
     {
@@ -89,6 +96,9 @@ internal sealed class QueryView : Panel
         messages.ChangeRequested += RunAsChange;
         refresh.Tick += (_, _) => RenderRun();
         countdown.Tick += (_, _) => RenderPending();
+        tables.Click += (_, _) => ActionRequested?.Invoke(ShortcutMap.Tables);
+        scripts.Click += (_, _) => ActionRequested?.Invoke(ShortcutMap.Scripts);
+        shortcuts.Click += (_, _) => ActionRequested?.Invoke(ShortcutMap.Shortcuts);
         band.UndoRequested += async () => await DecideAsync(confirm: false);
         band.ConfirmRequested += async () => await DecideAsync(confirm: true);
 
@@ -134,7 +144,18 @@ internal sealed class QueryView : Panel
     /// <summary>Passou a ter, ou deixou de ter, alteração à espera de confirmação.</summary>
     public event Action? PendingChanged;
 
+    /// <summary>Um botão pediu uma ação da janela.</summary>
+    public event Action<string>? ActionRequested;
+
     public bool IsPending => shownChange is not null;
+
+    /// <summary>Dá para trocar o texto do editor sem perder nada nem atrapalhar uma execução.</summary>
+    public bool IsFree => !IsRunning && !isBusy && !IsPending && (editor.Text.Trim().Length == 0 || editor.Text == disposableText);
+
+    /// <summary>Script salvo que está no editor, ou nulo.</summary>
+    public string? ScriptName { get; private set; }
+
+    public string ScriptText => editor.Text;
 
     public DatabaseSession Session => session;
 
@@ -143,6 +164,56 @@ internal sealed class QueryView : Panel
     private string OriginalCaption => $"Mensagem original do {session.Product.Name}";
 
     public void FocusEditor() => editor.Focus();
+
+    /// <summary>Faz o que um atalho pediu.</summary>
+    /// <returns>Falso se não é uma ação da consulta, ou se agora ela não se aplica.</returns>
+    public bool Perform(string action)
+    {
+        switch (action)
+        {
+            case ShortcutMap.Run or ShortcutMap.RunAgain:
+                execute.PerformClick();
+                return true;
+            case ShortcutMap.Stop when IsRunning:
+                stop.PerformClick();
+                return true;
+            case ShortcutMap.Export:
+                export.PerformClick();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <param name="scriptName">Nome do script salvo de onde o texto veio, ou nulo.</param>
+    /// <param name="isDisposable">O programa escreveu este texto. Se o usuário não mexer, a próxima consulta usa a mesma aba.</param>
+    public void ShowScript(string text, string? scriptName, bool isDisposable)
+    {
+        editor.Text = text;
+        ScriptName = scriptName;
+        disposableText = isDisposable ? editor.Text : null;
+        if (scriptName is not null) footer.Status = $"Script aberto: {scriptName}";
+        editor.Focus();
+    }
+
+    public void MarkSaved(string scriptName)
+    {
+        ScriptName = scriptName;
+        footer.Status = $"Script salvo: {scriptName}";
+    }
+
+    public void WriteAtCursor(string text)
+    {
+        editor.Write(text);
+        editor.Focus();
+    }
+
+    /// <summary>Mostra um problema que não veio de uma execução.</summary>
+    public void ShowProblem(DatabaseError error)
+    {
+        messages.Render(error.Title, error.Advice, error.Original, isProblem: true, captionText: error.Original.Length > 0 ? "Detalhe" : "");
+        pages.Selected = MessagePage;
+    }
 
     /// <summary>Resolve a alteração pendente, se houver, antes de fechar a aba.</summary>
     /// <returns>Falso se a aba deve continuar aberta.</returns>
@@ -157,22 +228,6 @@ internal sealed class QueryView : Panel
         var confirm = answer == DialogResult.Yes;
         var ending = await DecideAsync(confirm);
         return !confirm || ending.Result == ChangeResult.Saved;
-    }
-
-    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-    {
-        switch (keyData)
-        {
-            case Keys.F5:
-            case Keys.Control | Keys.Enter:
-                execute.PerformClick();
-                return true;
-            case Keys.Escape when IsRunning:
-                stop.PerformClick();
-                return true;
-            default:
-                return base.ProcessCmdKey(ref msg, keyData);
-        }
     }
 
     protected override void Dispose(bool disposing)
@@ -202,7 +257,7 @@ internal sealed class QueryView : Panel
         var separator = new Label { BackColor = Theme.FieldBorder, Size = new Size(1, Dpi.Px(20)) };
         var databaseLabel = new Label { AutoSize = true, ForeColor = Theme.MutedText, Text = databases.AccessibleName };
         var limitLabel = new Label { AutoSize = true, ForeColor = Theme.MutedText, Text = "Limite de linhas" };
-        bar.Controls.AddRange([execute, stop, separator, databaseLabel, databases, limitLabel, limits]);
+        bar.Controls.AddRange([execute, stop, separator, databaseLabel, databases, limitLabel, limits, tables, scripts, shortcuts]);
         bar.Layout += (_, _) =>
         {
             var x = Dpi.Px(12);
@@ -217,6 +272,20 @@ internal sealed class QueryView : Panel
             // Em janela estreita, quem cede espaço é o nome do banco. Mudar a largura refaz o layout.
             var excess = limits.Right + Dpi.Px(12) - bar.Width;
             databases.Width = Math.Max(Dpi.Px(80), Math.Min(Dpi.Px(170), databases.Width - excess));
+
+            // Os da direita somem, do último para o primeiro, quando não cabem. As teclas continuam funcionando.
+            FlatButton[] buttons = [tables, scripts, shortcuts];
+            var room = bar.Width - limits.Right - Dpi.Px(20);
+            var shown = 0;
+            while (shown < buttons.Length && room >= buttons[shown].Width + Dpi.Px(8)) room -= buttons[shown++].Width + Dpi.Px(8);
+            var right = bar.Width - Dpi.Px(12);
+            for (var i = buttons.Length - 1; i >= 0; i--)
+            {
+                buttons[i].Visible = i < shown;
+                if (i >= shown) continue;
+                buttons[i].Location = new Point(right - buttons[i].Width, (bar.Height - buttons[i].Height) / 2);
+                right = buttons[i].Left - Dpi.Px(8);
+            }
 
             void Place(Control control, int gap)
             {

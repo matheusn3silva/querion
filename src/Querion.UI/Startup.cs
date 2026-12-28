@@ -33,7 +33,10 @@ internal static class Startup
             MessageBoxIcon.Error);
         var provider = createProvider();
         Application.Run(new MainForm(
-            provider, new ConnectionStore(ConnectionStore.PathOf(provider.Product.ConnectionsFile)), new DpapiPasswordProtector()));
+            provider,
+            new ConnectionStore(JsonFile.PathOf(provider.Product.ConnectionsFile)),
+            new DpapiPasswordProtector(),
+            new Preferences(JsonFile.PathOf("preferencias.json"))));
     }
 
     private static int? ReadInstalledRelease()

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Querion.Core;
+using Querion.Core.Catalog;
 using Querion.Core.Execution;
 using Querion.Oracle.Protocol;
 using Querion.Oracle.Sql;
@@ -27,6 +28,8 @@ internal sealed class OracleProvider : IDatabaseProvider
         DatabaseHint = "por exemplo, ORCL",
         PlaceName = "esquema",
     };
+
+    public DatabaseCatalog Catalog { get; } = new OracleCatalog();
 
     /// <remarks>
     /// O campo do banco guarda o serviço, que é para onde conectar. O que muda durante o uso é o esquema.
