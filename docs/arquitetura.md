@@ -45,7 +45,8 @@ querion/
 │   │   ├── Sql/               leitor de SQL, separador de GO, classificador
 │   │   ├── Editing/           texto do editor, cursor e desfazer
 │   │   ├── Execution/         execução, cancelamento, transação, limite de linhas, CSV
-│   │   ├── Profiles/          conexões salvas
+│   │   ├── Catalog/           árvore de tabelas
+│   │   ├── Profiles/          conexões, scripts e atalhos salvos
 │   │   ├── Drivers/           o que os drivers próprios têm em comum
 │   │   └── IDatabaseProvider.cs
 │   ├── Querion.UI/            só código, sem projeto: janelas, abas, editor, grade
@@ -66,7 +67,7 @@ querion/
 └── .github/workflows/
 ```
 
-**Um `.exe` por banco, um código comum.** É como uma linha de carros com o mesmo chassi e motores diferentes. `Core` e `UI` são o chassi. Cada banco implementa duas peças: `SqlDialect`, que lê o script e diz o que cada comando faz, e `IDatabaseProvider`, que abre a conexão, cuida da transação e explica os erros. Sem isso, cada correção teria de ser feita uma vez por banco.
+**Um `.exe` por banco, um código comum.** É como uma linha de carros com o mesmo chassi e motores diferentes. `Core` e `UI` são o chassi. Cada banco implementa três peças: `SqlDialect`, que lê o script e diz o que cada comando faz; `IDatabaseProvider`, que abre a conexão, cuida da transação e explica os erros; e `DatabaseCatalog`, que lista as tabelas. Sem isso, cada correção teria de ser feita uma vez por banco.
 
 **Como sai um arquivo só:** `Core` e `UI` são compilados **dentro** de cada `.exe`, incluindo os fontes no projeto (`<Compile Include="..\Querion.Core\**\*.cs" />`), e não como DLL. Isso evita ferramentas de junção de DLL, que atrapalham com antivírus. Por isso, `Core` e `UI` não têm `.csproj`: a pasta `obj` de um projeto entraria junto e quebraria a compilação.
 
@@ -95,6 +96,9 @@ querion/
 - **Banco alterado:** quem descobre é o `ScriptPlan`, pela leitura do script. Um `USE` dentro de um `IF` pode não rodar, e nesse caso a tela diz "ou outro que o script escolher". Sinônimos e visões que apontam para outro banco não são percebidos.
 - **Editor próprio** (`CodeEditor`), que desenha só as linhas visíveis, direto no GDI. Num texto de 890 mil caracteres, cada letra digitada leva cerca de 12 ms. O texto, o cursor e o desfazer ficam em `Core/Editing`, sem depender da tela, e por isso são testados em qualquer sistema. Descartados: `FastColoredTextBox` (licença LGPLv3, mais exigente que a MIT, e a SignPath pede que a equipe mantenha todo o código que assina), `ScintillaNET` (precisa de DLL nativa) e `RichTextBox` (estraga o desfazer quando colore o texto).
 - **Zoom do Windows:** as medidas passam por `Dpi.Px`, em vez do ajuste automático do Windows Forms, que erra em telas criadas depois da abertura. Os testes de tela rodam em 100% e em 150%.
+- **Árvore de tabelas:** o `CatalogSession` tem uma conexão só dele, aberta na primeira pasta. Na conexão da consulta, a árvore esperaria a execução terminar e entraria na transação do usuário. No SQL Server, uma alteração de estrutura pendente trava as visões `sys`, então a árvore desiste em 5 segundos e explica. Ela mostra até 2.000 itens por pasta; o filtro procura em todos.
+- **Preferências:** `%APPDATA%\Querion\preferencias.json`, com as teclas trocadas e a pasta de scripts de cada programa. O arquivo é lido de novo antes de cada gravação, para um programa aberto não apagar o que o outro gravou.
+- **Teclas:** o `ShortcutMap` é o único lugar que liga uma tecla a uma ação. Uma tecla nova de fábrica nunca toma o lugar da que o usuário escolheu.
 - **Conexão parada:** fecha depois de 10 minutos. A próxima execução reconecta sozinha.
 - **Início:** se o .NET Framework instalado for menor que 4.6.2, mostrar mensagem clara em vez de quebrar.
 - **Projeto:** formato SDK (`Microsoft.NET.Sdk`, `net462`), com `GenerateSupportedRuntime` e `AutoGenerateBindingRedirects` em `false`, para não gerar `.config` ao lado do `.exe`. Referencie `System.Windows.Forms` com `<Reference>`, em vez de `UseWindowsForms`. Essa combinação foi testada e compila em Linux com o SDK 8; o projeto usa o SDK 10, porque o suporte do 8 acabou em 10/11/2026. Manifesto com `asInvoker` e suporte a DPI.

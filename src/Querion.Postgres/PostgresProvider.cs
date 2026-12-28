@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Querion.Core;
+using Querion.Core.Catalog;
 using Querion.Core.Execution;
 using Querion.Postgres.Protocol;
 using Querion.Postgres.Sql;
@@ -14,6 +15,8 @@ internal sealed class PostgresProvider : IDatabaseProvider
 {
     public DatabaseProduct Product { get; } = new(
         "PostgreSQL", PostgresDialect.Instance, "conexoes-postgresql.json", acceptsWindowsAccount: false, "servidor ou servidor:porta");
+
+    public DatabaseCatalog Catalog { get; } = new PostgresCatalog();
 
     public async Task<DbConnection> OpenAsync(
         ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token) =>

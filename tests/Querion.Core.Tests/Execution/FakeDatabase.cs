@@ -8,6 +8,7 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Querion.Core.Catalog;
 using Querion.Core.Execution;
 using Querion.Core.Sql;
 
@@ -17,6 +18,8 @@ namespace Querion.Core.Tests.Execution;
 internal sealed class FakeDatabase : IDatabaseProvider
 {
     public DatabaseProduct Product { get; set; } = new("SQL Server", TSqlDialect.Instance, "conexoes.json", acceptsWindowsAccount: true);
+
+    public DatabaseCatalog Catalog { get; set; } = new FakeCatalog();
 
     public Func<string, CancellationToken, Task<DbDataReader>> Execute { get; set; } = (_, _) => Task.FromResult(Table(1));
 
@@ -279,4 +282,19 @@ internal sealed class FakeReader(DbDataReader inner, int recordsAffected = -1, C
     public override string GetString(int ordinal) => throw new NotSupportedException();
 
     public override int GetValues(object[] values) => throw new NotSupportedException();
+}
+
+/// <summary>Catálogo que só diz o que foi pedido, como "[LISTA Tables Vendas]".</summary>
+internal sealed class FakeCatalog : DatabaseCatalog
+{
+    protected override IReadOnlyList<CatalogKind> DatabaseFolders { get; } =
+        [CatalogKind.Tables, CatalogKind.Views, CatalogKind.Procedures, CatalogKind.Functions];
+
+    public override string WriteFirstRows(CatalogItem item) => $"SELECT TOP {FirstRows} *\r\nFROM {WriteName(item)}";
+
+    protected override string Quote(string name) => $"[{name}]";
+
+    protected override string CreateQuery(CatalogItem folder) => $"[LISTA {folder.Kind} {folder.Table?.Name ?? folder.Database}]";
+
+    protected override string CreateCodeQuery(CatalogItem item) => $"[CODIGO {item.Name}]";
 }

@@ -7,15 +7,20 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Querion.Core;
+using Querion.Core.Catalog;
 using Querion.Core.Execution;
 using Querion.Core.Profiles;
 
 namespace Querion.UI;
 
 /// <summary>Uma conexão pronta para usar.</summary>
-internal sealed class OpenedConnection(DatabaseSession session, string name, ConnectionColor color, string? warning)
+/// <param name="catalog">Conexão da árvore de tabelas, a mesma em todas as abas desta conexão, ou nulo para criar.</param>
+internal sealed class OpenedConnection(
+    DatabaseSession session, string name, ConnectionColor color, string? warning, CatalogSession? catalog = null)
 {
     public DatabaseSession Session { get; } = session;
+
+    public CatalogSession Catalog { get; } = catalog ?? session.CreateCatalog();
 
     public string Name { get; } = name;
 

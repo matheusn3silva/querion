@@ -27,10 +27,6 @@ internal sealed class ConnectionStore
 
     public event Action? Changed;
 
-    /// <summary>Caminho de um arquivo de conexões na pasta do usuário.</summary>
-    public static string PathOf(string file) =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Querion", file);
-
     public IReadOnlyList<SavedConnection> Connections => connections;
 
     /// <summary>Por que a lista não pôde ser lida, ou nulo.</summary>
@@ -121,13 +117,7 @@ internal sealed class ConnectionStore
         }
 
         json.Append("\n  ]\n}\n");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-
-        // Grava ao lado e troca, para uma queda de energia não deixar o arquivo pela metade.
-        var temporary = path + ".novo";
-        File.WriteAllText(temporary, json.ToString());
-        if (File.Exists(path)) File.Replace(temporary, path, null);
-        else File.Move(temporary, path);
+        JsonFile.Write(path, json.ToString());
 
         void Append(string name, string? value, string end)
         {

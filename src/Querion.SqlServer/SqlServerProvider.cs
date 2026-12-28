@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Querion.Core;
+using Querion.Core.Catalog;
 using Querion.Core.Execution;
 using Querion.Core.Sql;
 
@@ -22,6 +23,8 @@ internal sealed class SqlServerProvider : IDatabaseProvider
 
     public DatabaseProduct Product { get; } = new(
         "SQL Server", TSqlDialect.Instance, "conexoes.json", acceptsWindowsAccount: true, "servidor ou servidor,porta");
+
+    public DatabaseCatalog Catalog { get; } = new SqlServerCatalog();
 
     public async Task<DbConnection> OpenAsync(
         ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token)
