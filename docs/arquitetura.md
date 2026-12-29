@@ -94,6 +94,10 @@ querion/
 - **Conferência da transação:** o programa guarda o número da transação (`sys.dm_exec_requests`, que todo usuário pode ler para a própria sessão). Se ele mudar, uma procedure encerrou a transação, e a tela avisa que parte pode já estar gravada. O número é conferido de novo antes de gravar.
 - **Contagem de linhas:** é a que o servidor informa, e pode incluir linhas alteradas por gatilhos. Com procedure, aparece como "pelo menos".
 - **Banco alterado:** quem descobre é o `ScriptPlan`, pela leitura do script. Um `USE` dentro de um `IF` pode não rodar, e nesse caso a tela diz "ou outro que o script escolher". Sinônimos e visões que apontam para outro banco não são percebidos.
+- **Estrutura em transação:** o SQL Server desfaz quase todo comando de estrutura, então ele usa a mesma transação do programa. O que o servidor só aceita fora de uma transação (bancos, `BACKUP`, `KILL` e semelhantes) está em uma lista no `SqlClassifier`. O que faltar nela dá um erro conhecido (226, 574, 3021, 15002), nada é gravado, e a tela oferece executar sem volta.
+- **Comando sem volta:** o `ScriptPlan` entra no modo `Immediate`. A `DatabaseSession` só o executa se o usuário autorizou e se não há alteração pendente, e no fim devolve a conexão ao estado protegido. Se qualquer parte do script não for reconhecida, ele não entra nesse modo.
+- **Código dentro de um lote:** `CREATE PROCEDURE`, `FUNCTION`, `TRIGGER` e `VIEW` precisam ser o único comando do lote no SQL Server. Por isso o classificador trata o resto do lote como texto do código, e não como comandos. Se houver algo a mais, o servidor recusa o lote inteiro.
+- **Linha do erro em uma procedure:** o servidor informa o nome dela junto. Se o lote é o que a cria ou altera, a linha é do editor. Se ela já existia, a linha é de um texto que está só no servidor, e a tela não aponta nenhuma.
 - **Editor próprio** (`CodeEditor`), que desenha só as linhas visíveis, direto no GDI. Num texto de 890 mil caracteres, cada letra digitada leva cerca de 12 ms. O texto, o cursor e o desfazer ficam em `Core/Editing`, sem depender da tela, e por isso são testados em qualquer sistema. Descartados: `FastColoredTextBox` (licença LGPLv3, mais exigente que a MIT, e a SignPath pede que a equipe mantenha todo o código que assina), `ScintillaNET` (precisa de DLL nativa) e `RichTextBox` (estraga o desfazer quando colore o texto).
 - **Zoom do Windows:** as medidas passam por `Dpi.Px`, em vez do ajuste automático do Windows Forms, que erra em telas criadas depois da abertura. Os testes de tela rodam em 100% e em 150%.
 - **Árvore de tabelas:** o `CatalogSession` tem uma conexão só dele, aberta na primeira pasta. Na conexão da consulta, a árvore esperaria a execução terminar e entraria na transação do usuário. No SQL Server, uma alteração de estrutura pendente trava as visões `sys`, então a árvore desiste em 5 segundos e explica. Ela mostra até 2.000 itens por pasta; o filtro procura em todos.
@@ -197,6 +201,8 @@ O fluxo é o mesmo do SQL Server, mas as garantias são outras:
 - **`SELECT` de conferência:** um erro invalidaria a transação. Um `SAVEPOINT` antes dele preserva a alteração, e o que ele fizer é desfeito.
 - **Regra adiada** (`DEFERRABLE`): o servidor só conferiria ao gravar, depois do clique em Confirmar. O programa pede a conferência antes de mostrar a faixa.
 - **Alteração dentro de `WITH`:** o servidor não conta essas linhas. A tela não inventa um número.
+- **Estrutura:** o PostgreSQL desfaz quase tudo, então a confirmação é a mesma. Banco inteiro, `VACUUM` e índice com `CONCURRENTLY` exigem rodar fora da transação. Nesse modo, a escrita só é liberada para o comando de estrutura: um `SELECT` no mesmo script continua cercado por `BEGIN READ ONLY`.
+- **Ponto e vírgula dentro do código:** o leitor pula textos com `$$`, parênteses e, só em um `CREATE`, os blocos `BEGIN ATOMIC ... END`. É a mesma conta do `psql`.
 - **Aspas:** o leitor conta com `standard_conforming_strings`. Se estiver desligado, o programa liga em cada comando.
 
 ### Conexão
@@ -230,7 +236,8 @@ O fluxo é o mesmo. O que muda por baixo:
 
 - **O driver nasce só para leitura.** Cada consulta roda em `SET TRANSACTION READ ONLY`, e o servidor recusa qualquer alteração.
 - **A despedida grava.** No Oracle, encerrar a sessão do jeito normal grava o que estiver pendente. O driver desfaz antes, e só se despede se o servidor confirmar. Se a conexão cair, o servidor desfaz.
-- **Comando de estrutura também grava** o que estiver pendente. O bloqueio dele aqui é obrigatório, e não só cautela.
+- **Comando de estrutura também grava** o que estiver pendente. Por isso ele é sempre sem volta, é recusado com alteração pendente e não roda no mesmo script que uma alteração de dados. Um `SELECT` no mesmo script continua em `SET TRANSACTION READ ONLY`.
+- **Código com erro:** o servidor guarda e não avisa. Depois de criar, o programa lê `all_errors`.
 - **`COMMIT` dentro de procedure:** o programa pede ao servidor que recuse (`ALTER SESSION DISABLE COMMIT IN PROCEDURE`). Nos testes, isso barrou também transação autônoma e estrutura dentro de procedure.
 - **Bloco solto (`BEGIN ... END`):** o servidor não recusa. O programa bloqueia o `COMMIT` e a estrutura que consegue ler, mesmo dentro de `EXECUTE IMMEDIATE '...'`. Se o comando for montado em uma variável, só dá para avisar antes e perceber depois, pelo número da transação.
 - **Um comando por envio,** separado por ponto e vírgula. Um bloco só termina em uma linha com `/` ou no fim do script.
