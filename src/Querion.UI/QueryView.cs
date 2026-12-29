@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Querion.Core;
+using Querion.Core.Catalog;
 using Querion.Core.Execution;
 using Querion.Core.Sql;
 
@@ -25,6 +26,7 @@ internal sealed class QueryView : Panel
     private const string CheckNote = "Este resultado já inclui a alteração, que **ainda não foi gravada**.";
 
     private readonly DatabaseSession session;
+    private readonly CatalogSession catalog;
     private readonly string connectionName;
     private readonly FlatButton execute = new("▶  Executar", ButtonKind.Primary) { AccessibleName = "Executar", TabStop = false };
     private readonly FlatButton stop = new("■  Parar", ButtonKind.Danger) { AccessibleName = "Parar", TabStop = false };
@@ -63,12 +65,16 @@ internal sealed class QueryView : Panel
     /// <summary>Esperando algo que não é uma execução: o aviso, a troca de banco ou a decisão.</summary>
     private bool isBusy;
 
+    /// <summary>Lista que está na caixa de bancos.</summary>
+    private IReadOnlyList<string>? shownDatabases;
+
     /// <summary>Texto que o programa escreveu e que pode dar lugar a outro, ou nulo.</summary>
     private string? disposableText;
 
     public QueryView(OpenedConnection connection)
     {
         session = connection.Session;
+        catalog = connection.Catalog;
         connectionName = connection.Name;
         databases.AccessibleName = char.ToUpperInvariant(session.Product.PlaceName[0]) + session.Product.PlaceName.Substring(1);
         editor = new CodeEditor(session.Product.Dialect) { AccessibleName = "Comando SQL", Dock = DockStyle.Fill };
@@ -93,7 +99,7 @@ internal sealed class QueryView : Panel
         export.Click += async (_, _) => await ExportAsync();
         grid.ExportRequested += async () => await ExportAsync();
         messages.LineRequested += editor.GoToLine;
-        messages.ChangeRequested += RunAsChange;
+        messages.RetryRequested += async () => await RetryAsync();
         refresh.Tick += (_, _) => RenderRun();
         countdown.Tick += (_, _) => RenderPending();
         tables.Click += (_, _) => ActionRequested?.Invoke(ShortcutMap.Tables);
@@ -143,6 +149,9 @@ internal sealed class QueryView : Panel
 
     /// <summary>Passou a ter, ou deixou de ter, alteração à espera de confirmação.</summary>
     public event Action? PendingChanged;
+
+    /// <summary>Um script criou, mudou ou apagou algo que a árvore pode estar mostrando.</summary>
+    public event Action? StructureChanged;
 
     /// <summary>Um botão pediu uma ação da janela.</summary>
     public event Action<string>? ActionRequested;
@@ -306,8 +315,12 @@ internal sealed class QueryView : Panel
         var script = editor.HasSelection ? editor.SelectedText : editor.Text;
         var firstLine = editor.HasSelection ? editor.SelectionFirstLine : 1;
         var plan = await Task.Run(() => session.Product.Dialect.CreatePlan(script, firstLine));
-        if (IsDisposed) return;
+        if (!IsDisposed) await AuthorizeAndStartAsync(plan);
+    }
 
+    /// <summary>Mostra os avisos que o script exige e, se o usuário aceitar, executa.</summary>
+    private async Task AuthorizeAndStartAsync(ScriptPlan plan)
+    {
         // Com alteração pendente, a sessão recusa tudo que não for SELECT. Não há o que autorizar.
         if (plan.Problem is null && !plan.IsAuthorized && session.Pending is null)
         {
@@ -316,6 +329,13 @@ internal sealed class QueryView : Panel
             if (Warnings.AskToRun(FindForm()!, plan, session.Database, connectionName, session.Product.PlaceName)) plan.Authorize();
             if (IsDisposed) return;
             footer.Status = status;
+        }
+
+        // Um banco com alguém conectado não pode ser apagado nem restaurado, e a árvore pode estar nele.
+        if (plan is { Problem: null, IsAuthorized: true, Mode: ScriptMode.Immediate, ChangesServer: true } && session.Pending is null)
+        {
+            await catalog.CloseAsync();
+            if (IsDisposed) return;
         }
 
         isBusy = false;
@@ -329,12 +349,23 @@ internal sealed class QueryView : Panel
         Start(plan);
     }
 
-    /// <summary>O servidor recusou uma consulta que altera dados, e o usuário quer executar com confirmação.</summary>
-    private void RunAsChange()
+    /// <summary>O servidor recusou a forma como o script rodou, e o usuário aceitou a outra que o programa ofereceu.</summary>
+    private async Task RetryAsync()
     {
         if (IsRunning || isBusy || lastPlan is null || session.Pending is not null) return;
-        lastPlan.TreatAsChange();
-        Start(lastPlan);
+        switch (run?.Note?.Offer)
+        {
+            case RetryOffer.AsChange:
+                lastPlan.TreatAsChange();
+                Start(lastPlan);
+                break;
+            case RetryOffer.WithoutTransaction:
+                lastPlan.TreatAsPermanent();
+                isBusy = true;
+                UpdateState();
+                await AuthorizeAndStartAsync(lastPlan);
+                break;
+        }
     }
 
     private void Start(ScriptPlan plan)
@@ -386,6 +417,7 @@ internal sealed class QueryView : Panel
         RenderOutcome(outcome, results.Count);
         RenderPending(isExplained: run.Note is { IsProblem: true });
         UpdateState();
+        if (lastPlan?.Mode == ScriptMode.Immediate && outcome != QueryOutcome.Blocked) StructureChanged?.Invoke();
     }
 
     private void RenderOutcome(QueryOutcome outcome, int resultCount)
@@ -402,7 +434,12 @@ internal sealed class QueryView : Panel
                 note.IsProblem,
                 note.Line,
                 note.Original is null ? "" : OriginalCaption,
-                note.NeedsWriting && session.Pending is null);
+                session.Pending is not null ? "" : note.Offer switch
+                {
+                    RetryOffer.AsChange => "Executar com confirmação",
+                    RetryOffer.WithoutTransaction => "Executar sem poder desfazer",
+                    _ => "",
+                });
             editor.ErrorLine = note.Line;
             if (note.IsProblem || resultCount == 0) pages.Selected = MessagePage;
         }
@@ -457,6 +494,7 @@ internal sealed class QueryView : Panel
     private async Task<ChangeEnding> DecideAsync(bool confirm)
     {
         isBusy = true;
+        var change = shownChange;
         if (shownChange is not null) band.Render(shownChange, isDeciding: true);
         UpdateState();
         var ending = await (confirm ? session.ConfirmAsync() : session.UndoAsync());
@@ -468,6 +506,7 @@ internal sealed class QueryView : Panel
         RenderEnding(ending);
         UpdateState();
         if (ContainsFocus || band.ContainsFocus) editor.Focus();
+        if (change?.Structure is not null && ending.Result == ChangeResult.Saved) StructureChanged?.Invoke();
         return ending;
     }
 
@@ -597,12 +636,15 @@ internal sealed class QueryView : Panel
 
     private void FillDatabases()
     {
-        if (databases.Items.Count == 0)
+        // Um script pode ter criado ou apagado um banco.
+        if (!ReferenceEquals(shownDatabases, session.Databases))
         {
-            foreach (var name in session.Databases) databases.Items.Add(name);
-            if (!databases.Items.Contains(session.Database)) databases.Items.Insert(0, session.Database);
+            shownDatabases = session.Databases;
+            databases.Items.Clear();
+            foreach (var name in shownDatabases) databases.Items.Add(name);
         }
 
+        if (!databases.Items.Contains(session.Database)) databases.Items.Insert(0, session.Database);
         databases.SelectedItem = session.Database;
     }
 
@@ -614,7 +656,7 @@ internal sealed class QueryView : Panel
         execute.Text = IsPending ? "▶  Executar SELECT" : "▶  Executar";
         execute.Kind = IsPending ? ButtonKind.Normal : ButtonKind.Primary;
         toolbar.PerformLayout();
-        if (!isBusy && databases.SelectedItem as string != session.Database) FillDatabases();
+        if (!isBusy && (databases.SelectedItem as string != session.Database || !ReferenceEquals(shownDatabases, session.Databases))) FillDatabases();
         stop.Enabled = IsRunning;
         export.Enabled = idle && grid.Result?.RowCount > 0;
         footer.Text = $"{session.Settings.Server} · {session.Settings.User ?? $@"{Environment.UserDomainName}\{Environment.UserName}"} · {session.Database}";

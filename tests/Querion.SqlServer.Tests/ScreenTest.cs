@@ -247,6 +247,19 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
         image.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
     }
 
+    /// <summary>Guarda uma imagem de um menu aberto.</summary>
+    public async Task CaptureMenuAsync(string name, ContextMenuStrip menu)
+    {
+        var folder = Environment.GetEnvironmentVariable("QUERION_CAPTURAS");
+        if (string.IsNullOrEmpty(folder)) return;
+
+        await Task.Delay(200);
+        Directory.CreateDirectory(folder);
+        using var image = new Bitmap(menu.Width, menu.Height);
+        menu.DrawToBitmap(image, new Rectangle(Point.Empty, menu.Size));
+        image.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr key, IntPtr details);
 

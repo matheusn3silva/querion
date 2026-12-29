@@ -66,7 +66,12 @@ internal static class PostgresErrors
             explained.Advice,
             FormatOriginal(error),
             isInScript ? error.Line : null,
-            error.Code == "25006" ? DatabaseErrorKind.NeedsWriting : DatabaseErrorKind.Other);
+            error.Code switch
+            {
+                "25006" => DatabaseErrorKind.NeedsWriting,
+                "25001" => DatabaseErrorKind.RefusesTransaction,
+                _ => DatabaseErrorKind.Other,
+            });
     }
 
     private static string FormatOriginal(PgException error)
@@ -125,6 +130,23 @@ internal static class PostgresErrors
             "23502" => new(
                 error.Column is null ? "Uma coluna obrigatória ficou sem valor" : $"A coluna “{error.Column}” é obrigatória", "Informe um valor para ela."),
             "23514" => new($"O valor não passa em uma regra do banco{Of(error.Constraint)}", "Confira os valores aceitos."),
+            "25001" => new("O servidor não aceita desfazer este comando", "Ele precisa ser executado sozinho e passa a valer na hora."),
+            "42P04" => new(name is null ? "Já existe um banco com esse nome" : $"Já existe um banco chamado “{name}”", "Escolha outro nome."),
+            "42P07" or "42710" or "42723" or "42P06" => new(
+                name is null ? "Já existe um item com esse nome" : $"Já existe um item chamado “{name}”",
+                "Para trocar uma função, procedure ou view, use CREATE OR REPLACE. Para uma tabela, use ALTER TABLE. Um trigger precisa ser apagado antes."),
+            "42701" => new(name is null ? "A coluna já existe" : $"A coluna “{name}” já existe", "Escolha outro nome ou use ALTER COLUMN."),
+            "42704" => new(name is null ? "O item não existe" : $"“{name}” não existe", "Confira o nome e o esquema."),
+            "3F000" => new(name is null ? "O esquema não existe" : $"O esquema “{name}” não existe", "Confira o nome."),
+            "42P13" => new(
+                "O servidor não aceita a função desse jeito",
+                "Se ela já existe com outro retorno ou com outros nomes de parâmetro, apague antes com DROP FUNCTION."),
+            "2BP01" => new(
+                "Outros itens dependem deste",
+                "A mensagem abaixo diz quais. Apague-os antes ou, se for isso mesmo que você quer, escreva CASCADE no fim, que apaga todos."),
+            "55006" => new(
+                name is null ? "Esse item está em uso" : $"“{name}” está em uso",
+                "Se for um banco, feche as outras abas e programas que usam ele e escolha outro banco nesta aba, como postgres."),
             "40P01" => new("O servidor interrompeu o comando por causa de um bloqueio com outra sessão", "Execute de novo."),
             "40001" => new("Outra sessão alterou os mesmos dados ao mesmo tempo", "Execute de novo."),
             "55P03" => new("Os dados estão em uso por outra sessão", "Espere um pouco e tente de novo."),

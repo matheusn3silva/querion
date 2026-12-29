@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Querion.Core.Sql;
 
@@ -14,8 +15,14 @@ internal enum SqlStatementKind
     /// <summary>Procedure ou comando enviado a outro servidor. O efeito não dá para prever.</summary>
     Execute,
 
-    /// <summary>Muda a estrutura, as permissões ou o servidor.</summary>
+    /// <summary>Muda a estrutura ou as permissões, e o servidor consegue desfazer enquanto não for confirmado.</summary>
     Structure,
+
+    /// <summary>Vale assim que termina, sem como desfazer: um banco inteiro, um backup ou, no Oracle, qualquer estrutura.</summary>
+    Permanent,
+
+    /// <summary>O programa nunca executa.</summary>
+    Forbidden,
 
     /// <summary>Só mexe em tabela temporária (#nome) ou variável de tabela desta conexão.</summary>
     Temporary,
@@ -59,6 +66,32 @@ internal sealed class SqlStatement(
 
     /// <summary>O servidor não conta as linhas desta alteração, porque ela está dentro de outro comando.</summary>
     public bool HidesRows { get; } = hidesRows;
+
+    /// <summary>Apaga dados, e não só código ou regras: DROP TABLE, TRUNCATE e semelhantes.</summary>
+    public bool Destroys { get; set; }
+
+    /// <summary>Atinge o servidor, e não o banco da aba.</summary>
+    public bool IsServerWide { get; set; }
+
+    /// <summary>Cria algo que só dura enquanto a conexão durar, com um nome que poderia ser de uma tabela de verdade.</summary>
+    public bool IsTemporary { get; set; }
+
+    /// <summary>Código que o servidor aceita mesmo com erros, ou nulo. Só no Oracle.</summary>
+    public CodeReference? Code { get; set; }
+}
+
+/// <summary>Uma procedure, trigger ou outro código que um comando cria ou compila.</summary>
+/// <param name="type">Como "PACKAGE BODY".</param>
+/// <param name="position">Onde o servidor começa a contar as linhas, no texto do lote, ou -1 se o código não está nele.</param>
+internal sealed class CodeReference(string type, string? schema, string name, int position)
+{
+    public string Type { get; } = type;
+
+    public string? Schema { get; } = schema;
+
+    public string Name { get; } = name;
+
+    public int Position { get; } = position;
 }
 
 /// <summary>
@@ -75,8 +108,34 @@ internal sealed class SqlClassifier
 
     private static readonly HashSet<string> RemoteCommands = Words("OPENQUERY OPENROWSET OPENDATASOURCE");
 
-    private static readonly HashSet<string> StructureCommands = Words(
-        "ALTER BACKUP CREATE DBCC DENY DISABLE DROP ENABLE GRANT KILL RECONFIGURE RESTORE REVOKE SHUTDOWN TRUNCATE");
+    private static readonly HashSet<string> StructureCommands = Words("ALTER CREATE DENY DISABLE DROP ENABLE GRANT REVOKE TRUNCATE");
+
+    /// <summary>O servidor recusa estes dentro de uma transação, ou o efeito deles não volta com ela.</summary>
+    private static readonly HashSet<string> PermanentCommands = Words("BACKUP DBCC KILL RECONFIGURE RESTORE");
+
+    /// <summary>Procedures do SQL Server que mudam o servidor e que ele não aceita dentro de uma transação.</summary>
+    private static readonly HashSet<string> ServerProcedures = Words(
+        "SP_ADDLINKEDSERVER SP_ADDLINKEDSRVLOGIN SP_ATTACH_DB SP_ATTACH_SINGLE_FILE_DB SP_CONFIGURE SP_DETACH_DB SP_DROPLINKEDSRVLOGIN " +
+        "SP_DROPSERVER SP_RENAMEDB SP_SERVEROPTION");
+
+    private static readonly HashSet<string> ReadingDbcc = Words("HELP INPUTBUFFER OPENTRAN SHOW_STATISTICS SHOWCONTIG TRACESTATUS USEROPTIONS");
+
+    private static readonly HashSet<string> ReadingRestore = Words("FILELISTONLY HEADERONLY LABELONLY VERIFYONLY");
+
+    /// <summary>
+    /// Ajustes que o SSMS escreve antes de cada procedure. Ligados, são o padrão desta conexão, então não mudam nada.
+    /// </summary>
+    private static readonly HashSet<string> UsualSettings = Words(
+        "ANSI_NULLS ANSI_PADDING ANSI_WARNINGS CONCAT_NULL_YIELDS_NULL QUOTED_IDENTIFIER");
+
+    /// <summary>O que um CREATE, ALTER ou DROP atinge.</summary>
+    private static readonly HashSet<string> Items = Words(
+        "AGGREGATE ASSEMBLY AUTHORIZATION CATALOG CERTIFICATE CONFIGURATION CREDENTIAL DATABASE DEFAULT ENDPOINT FUNCTION GROUP INDEX KEY " +
+        "LOGIN PROC PROCEDURE QUEUE ROLE RULE SCHEMA SCHEME SEQUENCE SERVICE SESSION SPECIFICATION STATISTICS SYNONYM TABLE TRIGGER TYPE " +
+        "USER VIEW");
+
+    /// <summary>O texto deles vai até o fim do lote, e os comandos de dentro só rodam quando alguém os chamar.</summary>
+    private static readonly HashSet<string> CodeItems = Words("FUNCTION PROC PROCEDURE TRIGGER VIEW");
 
     /// <summary>Palavras que iniciam um comando mesmo sem ponto e vírgula antes.</summary>
     private static readonly HashSet<string> CommandStarts = Words(
@@ -127,6 +186,11 @@ internal sealed class SqlClassifier
         var commandIndex = FindCommand(first);
         var command = WordAt(commandIndex);
         var kind = KindOf(commandIndex, command);
+        if (kind == SqlStatementKind.Structure && first == commandIndex && IsCode(commandIndex, command)) return ReadCode(commandIndex);
+
+        var item = kind is SqlStatementKind.Structure or SqlStatementKind.Permanent ? FindItem(commandIndex) : -1;
+        var hasPermissionTarget = false;
+        var alterHasSet = false;
         var shown = command.Length > 0 ? command : TextAt(commandIndex);
         var shownAt = commandIndex;
         var depth = 0;
@@ -183,8 +247,24 @@ internal sealed class SqlClassifier
 
             if (IsJoinHint(i, word) || IsPaging(i, word) || IsQueryHint(i, word, depth)) continue;
 
+            if (command is "GRANT" or "DENY" or "REVOKE" && depth == 0 && !hasPermissionTarget)
+            {
+                // Em "GRANT SELECT, DELETE ON t TO u", são nomes de permissões.
+                hasPermissionTarget = word is "ON" or "TO" or "FROM";
+                continue;
+            }
+
+            if (word == "GRANT" && command == "GRANT" && WordAt(i - 1) == "WITH" && WordAt(i + 1) == "OPTION") continue;
+
+            if (kind is SqlStatementKind.Structure or SqlStatementKind.Permanent && command != "SELECT" && depth == 0
+                && IsStructurePart(i, word, command, item, ref alterHasSet))
+            {
+                continue;
+            }
+
             // Antes do comando só existe a lista do WITH, que só pode ter SELECT.
-            var insideSelect = i < commandIndex || kind == SqlStatementKind.Select || (command == "SELECT" && kind == SqlStatementKind.Temporary);
+            var insideSelect = i < commandIndex
+                || (command == "SELECT" && kind is SqlStatementKind.Select or SqlStatementKind.Temporary or SqlStatementKind.Structure);
 
             if (word == "SELECT")
             {
@@ -202,15 +282,10 @@ internal sealed class SqlClassifier
                 if (word == "SET" && WordAt(i - 1) == "UPDATE") continue;
             }
 
-            if (command == "UPDATE" && depth == 0)
+            if (command == "UPDATE" && kind == SqlStatementKind.DataChange && depth == 0 && word == "SET" && !updateHasSet)
             {
-                if (word == "SET" && !updateHasSet)
-                {
-                    updateHasSet = true;
-                    continue;
-                }
-
-                if (word == "STATISTICS" && i == commandIndex + 1) MarkUnknown(commandIndex);
+                updateHasSet = true;
+                continue;
             }
 
             if (command == "SELECT" && word == "INTO" && depth == 0 && kind == SqlStatementKind.Select)
@@ -238,19 +313,25 @@ internal sealed class SqlClassifier
             {
                 MarkUnknown(i);
             }
+            else if (kind == SqlStatementKind.Permanent && depth == 0 && command != "ALTER" && word is "DISABLE" or "ENABLE" or "RECEIVE" or "SEND")
+            {
+                MarkUnknown(i);
+            }
         }
 
         if (depth > 0) MarkUnknown(commandIndex);
 
-        // USE e SET NOCOUNT têm tamanho fixo. Qualquer coisa a mais é outro comando.
+        // USE e SET com ON ou OFF têm tamanho fixo. Qualquer coisa a mais é outro comando.
         var end = i > 0 && IsSymbol(i - 1, ';') ? i - 1 : i;
         if (command == "USE" && !(end == commandIndex + 2 && IsName(commandIndex + 1))) MarkUnknown(commandIndex);
-        if (command == "SET" && end != commandIndex + 3) MarkUnknown(commandIndex);
+        if (command == "SET" && end != commandIndex + 3 && !IsAssignment(commandIndex)) MarkUnknown(commandIndex);
 
         string? name = null;
         string? database = null;
         var namePosition = -1;
         var target = -1;
+        var destroys = false;
+        var isServerWide = false;
         switch (kind)
         {
             case SqlStatementKind.DataChange:
@@ -264,19 +345,28 @@ internal sealed class SqlClassifier
 
                 if (first == commandIndex && !hasNestedChange && OnlyChangesTemporary(target, i)) kind = SqlStatementKind.Temporary;
                 break;
-            case SqlStatementKind.Structure when command != "SELECT":
-                if (!hasNestedChange && IsTemporaryStructure(command, commandIndex, i)) kind = SqlStatementKind.Temporary;
-                if (command is "ALTER" or "CREATE" or "DROP" or "TRUNCATE" && WordAt(commandIndex + 1).Length > 0)
-                {
-                    shown = $"{command} {WordAt(commandIndex + 1)}";
-                }
+            case SqlStatementKind.Structure when command == "SELECT":
+                target = FindInto(commandIndex, i);
+                name = target < 0 ? null : FullNameAt(target);
+                database = target < 0 ? null : FindDatabase(target);
+                break;
+            case SqlStatementKind.Structure or SqlStatementKind.Permanent:
+                if (kind == SqlStatementKind.Structure && !hasNestedChange && IsTemporaryStructure(command, commandIndex, i)) kind = SqlStatementKind.Temporary;
+                if (item > commandIndex) shown = JoinWords(commandIndex, item);
+                else if (command is "EXEC" or "EXECUTE") shown = $"{command} {NameAt(LastPart(commandIndex + 1))}";
+                else if (command is not ("GRANT" or "DENY" or "REVOKE" or "KILL") && WordAt(commandIndex + 1).Length > 0) shown = JoinWords(commandIndex, commandIndex + 1);
 
+                target = FindStructureName(commandIndex, item);
+                name = target < 0 ? null : string.Join(", ", ListNames(target, i, isList: command == "DROP"));
+                database = target < 0 || kind == SqlStatementKind.Permanent ? null : FindDatabase(target);
+                isServerWide = kind == SqlStatementKind.Permanent && command != "DBCC";
+                destroys = kind != SqlStatementKind.Temporary && Destroys(command, commandIndex, item, i);
                 break;
             case SqlStatementKind.Setup when command == "USE":
                 name = NameAt(commandIndex + 1);
                 break;
-            case SqlStatementKind.Setup when command == "SET":
-                shown = "SET NOCOUNT";
+            case SqlStatementKind.Setup when command == "SET" && !IsAssignment(commandIndex):
+                shown = $"SET {WordAt(commandIndex + 1)}";
                 name = WordAt(commandIndex + 2);
                 namePosition = tokens[commandIndex + 2].Start;
                 break;
@@ -289,7 +379,11 @@ internal sealed class SqlClassifier
 
         var missingWhere = kind == SqlStatementKind.DataChange
             && (hasNestedChange || (command is "UPDATE" or "DELETE" && !hasWhere));
-        statements.Add(new SqlStatement(kind, shown, tokens[shownAt].Start, missingWhere, name, database, namePosition));
+        statements.Add(new SqlStatement(kind, shown, tokens[shownAt].Start, missingWhere, name, database, namePosition)
+        {
+            Destroys = destroys,
+            IsServerWide = isServerWide,
+        });
 
         if (remote >= 0)
         {
@@ -327,13 +421,169 @@ internal sealed class SqlClassifier
         "COMMIT" or "ROLLBACK" => SqlStatementKind.Transaction,
         "BEGIN" or "SAVE" when WordAt(index + 1) is "TRAN" or "TRANSACTION" => SqlStatementKind.Transaction,
         "SELECT" => SqlStatementKind.Select,
-        "EXEC" or "EXECUTE" => SqlStatementKind.Execute,
+        "EXEC" or "EXECUTE" => IsServerProcedure(index + 1) ? SqlStatementKind.Permanent : SqlStatementKind.Execute,
         "DECLARE" or "USE" => SqlStatementKind.Setup,
         "SET" when WordAt(index + 1) == "NOCOUNT" && WordAt(index + 2) is "ON" or "OFF" => SqlStatementKind.Setup,
+        "SET" when UsualSettings.Contains(WordAt(index + 1)) && WordAt(index + 2) == "ON" => SqlStatementKind.Setup,
+        "SET" when IsAssignment(index) => SqlStatementKind.Setup,
+        "SHUTDOWN" => SqlStatementKind.Forbidden,
+        "UPDATE" when WordAt(index + 1) == "STATISTICS" => SqlStatementKind.Structure,
+        "DBCC" when ReadingDbcc.Contains(WordAt(index + 1)) => SqlStatementKind.Select,
+        "RESTORE" when ReadingRestore.Contains(WordAt(index + 1)) => SqlStatementKind.Select,
+        "ALTER" or "CREATE" or "DROP" when IsWholeDatabase(index + 1) => SqlStatementKind.Permanent,
+        _ when PermanentCommands.Contains(command) => SqlStatementKind.Permanent,
         _ when ChangeCommands.Contains(command) => SqlStatementKind.DataChange,
         _ when StructureCommands.Contains(command) => SqlStatementKind.Structure,
         _ => SqlStatementKind.Unknown,
     };
+
+    /// <summary>
+    /// Um banco inteiro, um catálogo de texto ou uma configuração do servidor, que ele não aceita em transação.
+    /// "DATABASE SCOPED CREDENTIAL" e semelhantes são itens de dentro do banco.
+    /// </summary>
+    private bool IsWholeDatabase(int index) =>
+        WordAt(index) is "FULLTEXT" or "AVAILABILITY"
+        || (WordAt(index) == "RESOURCE" && WordAt(index + 1) == "GOVERNOR")
+        || (WordAt(index) == "DATABASE" && WordAt(index + 2) is not ("CONFIGURATION" or "CREDENTIAL" or "KEY" or "SPECIFICATION"));
+
+    /// <summary>"SET @x = 1" só guarda um valor. "SET @x.modify(...)" fica de fora.</summary>
+    private bool IsAssignment(int index) =>
+        IsName(index + 1) && sql[tokens[index + 1].Start] == '@' && (IsSymbol(index + 2, '=') || IsSymbol(index + 3, '='));
+
+    private bool IsServerProcedure(int index) => IsName(index) && ServerProcedures.Contains(NameAt(LastPart(index)).ToUpperInvariant());
+
+    /// <summary>Posição do que o comando cria, muda ou apaga, como a palavra TABLE, ou -1.</summary>
+    private int FindItem(int commandIndex)
+    {
+        const int maximumWords = 5;
+        if (WordAt(commandIndex) is not ("ALTER" or "CREATE" or "DROP" or "TRUNCATE")) return -1;
+        for (var i = commandIndex + 1; i <= commandIndex + maximumWords && WordAt(i).Length > 0; i++)
+        {
+            // Em "DATABASE SCOPED CREDENTIAL", o item é o último.
+            if (WordAt(i) == "DATABASE" && !IsWholeDatabase(i)) continue;
+            if (Items.Contains(WordAt(i))) return i;
+        }
+
+        return -1;
+    }
+
+    private bool IsCode(int commandIndex, string command) =>
+        command is "ALTER" or "CREATE" && CodeItems.Contains(WordAt(commandIndex + (IsOrAlter(commandIndex) ? 3 : 1)));
+
+    private bool IsOrAlter(int commandIndex) => WordAt(commandIndex + 1) == "OR" && WordAt(commandIndex + 2) == "ALTER";
+
+    /// <summary>
+    /// Uma procedure, view, function ou trigger ocupa o lote inteiro: o servidor recusa o lote se houver outro comando
+    /// antes ou depois.
+    /// </summary>
+    private int ReadCode(int commandIndex)
+    {
+        var item = commandIndex + (IsOrAlter(commandIndex) ? 3 : 1);
+        var doubtful = tokens.FindIndex(commandIndex, token => token.IsDoubtful);
+        var isNamed = IsName(item + 1);
+        statements.Add(doubtful >= 0
+            ? new SqlStatement(SqlStatementKind.Unknown, TextAt(doubtful), tokens[doubtful].Start)
+            : new SqlStatement(
+                SqlStatementKind.Structure,
+                JoinWords(commandIndex, item),
+                tokens[commandIndex].Start,
+                name: isNamed ? FullNameAt(item + 1) : null,
+                database: isNamed ? FindDatabase(item + 1) : null));
+        return tokens.Count;
+    }
+
+    /// <summary>
+    /// Diz se a palavra faz parte do comando de estrutura, embora em outro lugar ela comece um comando.
+    /// </summary>
+    private bool IsStructurePart(int index, string word, string command, int item, ref bool alterHasSet)
+    {
+        var previous = WordAt(index - 1);
+        switch (word)
+        {
+            // REFERENCES t (Id) ON DELETE CASCADE ON UPDATE SET NULL.
+            case "DELETE" or "UPDATE":
+                return previous == "ON";
+            case "SET" when previous is "DELETE" or "UPDATE" && WordAt(index - 2) == "ON":
+            case "SET" when IsSymbol(index + 1, '('):
+                return true;
+            case "SET" when command == "ALTER" && WordAt(item) is "DATABASE" or "CONFIGURATION" && !alterHasSet:
+                return alterHasSet = true;
+            case "ROLLBACK":
+                return command == "ALTER" && WordAt(item) == "DATABASE" && previous == "WITH";
+            case "ALTER":
+                return command == "ALTER" && WordAt(index + 1) == "COLUMN";
+            case "DROP":
+                return command == "ALTER" && WordAt(item) != "DATABASE" && !Items.Contains(WordAt(index + 1));
+            case "MERGE":
+                return WordAt(index + 1) == "RANGE";
+            case "RECONFIGURE":
+                return previous == "GOVERNOR";
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Apaga dados: a tabela, o banco, as linhas ou uma coluna. RESTORE troca o banco inteiro.</summary>
+    private bool Destroys(string command, int commandIndex, int item, int end)
+    {
+        if (command == "TRUNCATE") return true;
+        if (command == "DROP") return WordAt(item) is "TABLE" or "DATABASE";
+        if (command == "RESTORE") return WordAt(commandIndex + 1) == "DATABASE";
+        if (command != "ALTER" || WordAt(item) != "TABLE") return false;
+
+        // ALTER TABLE t DROP COLUMN c.
+        var hasDrop = false;
+        for (var i = item + 1; i < end; i++)
+        {
+            hasDrop |= WordAt(i) == "DROP";
+            if (hasDrop && WordAt(i) == "COLUMN") return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Posição do nome da tabela, do banco ou de outro item, ou -1.</summary>
+    private int FindStructureName(int commandIndex, int item)
+    {
+        var i = commandIndex + 1;
+        if (item > commandIndex) i = item + 1;
+        else if (WordAt(commandIndex) is "BACKUP" or "RESTORE" && WordAt(i) is "DATABASE" or "LOG") i++;
+        else if (WordAt(commandIndex) == "UPDATE") i++;
+        else return -1;
+        if (WordAt(i) == "IF") i += WordAt(i + 1) == "NOT" ? 3 : 2;
+        return IsName(i) && WordAt(i) is not ("ON" or "FOR" or "FROM" or "TO" or "ADD" or "AS") ? i : -1;
+    }
+
+    /// <summary>Os nomes em "DROP TABLE a, b".</summary>
+    private IEnumerable<string> ListNames(int index, int end, bool isList)
+    {
+        yield return FullNameAt(index);
+        if (!isList) yield break;
+        for (var i = LastPart(index) + 1; i < end && IsSymbol(i, ',') && IsName(i + 1); i = LastPart(i + 1) + 1) yield return FullNameAt(i + 1);
+    }
+
+    private string JoinWords(int first, int last) => string.Join(" ", Enumerable.Range(first, last - first + 1).Select(WordAt));
+
+    /// <summary>O nome com o esquema e o banco, se foram escritos, sem colchetes.</summary>
+    private string FullNameAt(int index)
+    {
+        var last = LastPart(index);
+        return string.Join(".", Enumerable.Range(index, last - index + 1).Where(i => !IsSymbol(i, '.')).Select(NameAt));
+    }
+
+    /// <summary>Posição do nome em SELECT ... INTO nome, ou -1.</summary>
+    private int FindInto(int commandIndex, int end)
+    {
+        var depth = 0;
+        for (var i = commandIndex; i < end; i++)
+        {
+            if (IsSymbol(i, '(')) depth++;
+            else if (IsSymbol(i, ')')) depth--;
+            else if (depth == 0 && WordAt(i) == "INTO") return IsName(i + 1) ? i + 1 : -1;
+        }
+
+        return -1;
+    }
 
     /// <summary>INNER MERGE JOIN e OPTION (MERGE JOIN) escolhem o algoritmo, não alteram dados.</summary>
     private bool IsJoinHint(int index, string word) => word == "MERGE" && WordAt(index + 1) is "JOIN" or "UNION";

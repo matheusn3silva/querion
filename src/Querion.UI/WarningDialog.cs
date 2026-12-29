@@ -6,14 +6,17 @@ namespace Querion.UI;
 
 /// <summary>
 /// Pergunta antes de algo arriscado. Enter e Esc levam ao caminho seguro, que já vem com o foco. Fechar no X
-/// é desistir.
+/// é desistir. No que não tem volta, o foco vai para o campo em que o usuário escreve o nome do que será apagado.
 /// </summary>
 internal sealed class WarningDialog : Form
 {
     private readonly FlatButton safe;
+    private readonly FieldBox? field;
 
     /// <param name="back">Botão opcional, à direita, para desistir.</param>
-    public WarningDialog(string title, string body, string note, FlatButton safe, FlatButton risky, FlatButton? back = null)
+    /// <param name="wordToType">O botão arriscado só funciona depois que o usuário escrever isto, ou nulo.</param>
+    public WarningDialog(
+        string title, string body, string note, FlatButton safe, FlatButton risky, FlatButton? back = null, string? wordToType = null)
     {
         this.safe = safe;
         SuspendLayout();
@@ -46,6 +49,20 @@ internal sealed class WarningDialog : Form
         y += heading.PreferredHeight + Dpi.Px(10);
         AddText(body, Theme.Text);
         if (note.Length > 0) AddText(note, Theme.MutedText);
+        if (wordToType is not null)
+        {
+            AddText($"Para continuar, escreva **{wordToType}**", Theme.Text);
+            field = new FieldBox("Confirmação por escrito");
+            field.SetBounds(padding, y, width - (2 * padding), Dpi.Px(30));
+            field.Box.TextChanged += (_, _) =>
+            {
+                risky.Enabled = string.Equals(field.Box.Text.Trim(), wordToType, StringComparison.OrdinalIgnoreCase);
+                AcceptButton = risky.Enabled ? risky : safe;
+            };
+            Controls.Add(field);
+            risky.Enabled = false;
+            y = field.Bottom + Dpi.Px(10);
+        }
 
         var bar = new Panel { BackColor = Theme.Background, Bounds = new Rectangle(0, y + Dpi.Px(8), width, Dpi.Px(58)) };
         safe.Location = new Point(padding, Dpi.Px(14));
@@ -85,7 +102,8 @@ internal sealed class WarningDialog : Form
 
     protected override void OnShown(EventArgs e)
     {
-        safe.Focus();
+        if (field is null) safe.Focus();
+        else field.Box.Focus();
         base.OnShown(e);
     }
 }

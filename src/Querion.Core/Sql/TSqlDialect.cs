@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Querion.Core.Execution;
 
@@ -23,10 +22,9 @@ internal sealed class TSqlDialect : SqlDialect
 
     public override IReadOnlyList<SqlStatement> Classify(string batch) => SqlClassifier.Classify(batch);
 
-    public override QueryNote? Refuse(SqlStatement statement) => statement.Kind != SqlStatementKind.Structure
+    public override QueryNote? Refuse(SqlStatement statement) => statement.Kind != SqlStatementKind.Forbidden
         ? null
         : new QueryNote(
             $"{statement.Command} está bloqueado no Querion",
-            "O Querion consulta e altera dados, mas não muda a estrutura do banco. Nada deste script foi executado."
-                + Environment.NewLine + Environment.NewLine + "Tabelas temporárias, como #teste, são permitidas.");
+            "Esse comando desliga o servidor, e o Querion não teria como ligar de novo. Nada deste script foi executado.");
 }

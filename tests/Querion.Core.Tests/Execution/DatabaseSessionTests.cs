@@ -15,7 +15,9 @@ public sealed class DatabaseSessionTests
     private readonly FakeDatabase database = new();
 
     [TestMethod]
-    [DataRow("SELECT 1\nGO\nDROP TABLE Pedidos")]
+    [DataRow("SELECT 1\nGO\nSHUTDOWN")]
+    [DataRow("DROP TABLE Pedidos")]
+    [DataRow("DROP DATABASE Vendas")]
     [DataRow("COMMIT")]
     [DataRow("")]
     public async Task Script_recusado_nao_envia_nada_ao_servidor(string script)
@@ -30,10 +32,10 @@ public sealed class DatabaseSessionTests
     public async Task O_bloqueio_diz_o_comando_e_a_linha_do_editor()
     {
         using var session = await ConnectAsync();
-        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1\r\nGO\r\nSELECT 2\r\nDROP TABLE Pedidos", firstLine: 10), rowLimit: 10);
+        var run = session.Start(TSqlDialect.Instance.CreatePlan("SELECT 1\r\nGO\r\nSELECT 2\r\nSHUTDOWN", firstLine: 10), rowLimit: 10);
         await run.Completion;
         Assert.AreEqual(13, run.Note!.Line);
-        StringAssert.StartsWith(run.Note.Title, "DROP TABLE");
+        StringAssert.StartsWith(run.Note.Title, "SHUTDOWN");
     }
 
     [TestMethod]

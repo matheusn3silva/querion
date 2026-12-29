@@ -108,6 +108,14 @@ public sealed class PostgresScreenTests
                 screen.Post(() => screen.Button("Executar").PerformClick());
                 await screen.AnswerAsync("Voltar ao editor", Name("pg-8-delete-sem-where", zoom));
                 Assert.AreEqual("12", await CountPaidAsync());
+                await ScreenTest.WaitAsync(() => screen.Button("Executar").Enabled);
+
+                await screen.ExecuteAsync(
+                    $"CREATE OR REPLACE FUNCTION fecha_mes{TestServer.Suffix}() RETURNS int\r\nLANGUAGE plpgsql\r\nAS $$\r\nBEGIN\r\n  UPDATE {Table} SET pago = false;\r\n  RETURN 1;\r\nEND;\r\n$$;");
+                await screen.CaptureAsync(Name("pg-9-function", zoom));
+                Assert.AreEqual($"CREATE OR REPLACE FUNCTION fecha_mes{TestServer.Suffix} em postgres ({TestServer.Address})", screen.Band.Title);
+                screen.Button("Desfazer").PerformClick();
+                await ScreenTest.WaitAsync(() => !screen.Tab.IsPending && screen.Button("Executar").Enabled);
             }, zoom);
         }
     }

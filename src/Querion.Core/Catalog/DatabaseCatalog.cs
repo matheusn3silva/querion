@@ -8,6 +8,15 @@ using System.Threading.Tasks;
 
 namespace Querion.Core.Catalog;
 
+/// <summary>Um comando pronto para o usuário completar.</summary>
+internal sealed class CatalogTemplate(string title, string text)
+{
+    /// <summary>Texto do menu, como "Nova tabela".</summary>
+    public string Title { get; } = title;
+
+    public string Text { get; } = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+}
+
 /// <summary>Como cada banco lista as próprias tabelas, e como escreve o nome delas. Só lê.</summary>
 internal abstract class DatabaseCatalog
 {
@@ -67,6 +76,59 @@ internal abstract class DatabaseCatalog
 
     /// <summary>SELECT das primeiras linhas de uma tabela ou view.</summary>
     public abstract string WriteFirstRows(CatalogItem item);
+
+    /// <summary>O que dá para criar a partir de um item da árvore. O texto só vai para o editor.</summary>
+    /// <remarks>O comando passa pelos mesmos avisos e pela mesma confirmação que qualquer outro.</remarks>
+    public IReadOnlyList<CatalogTemplate> ListTemplates(CatalogItem item)
+    {
+        var templates = new List<CatalogTemplate>();
+        switch (item.Kind)
+        {
+            case CatalogKind.Database:
+                Add("Novo banco", CatalogKind.Database);
+                break;
+            case CatalogKind.Tables:
+                Add("Nova tabela", CatalogKind.Table);
+                break;
+            case CatalogKind.Views:
+                Add("Nova view", CatalogKind.View);
+                break;
+            case CatalogKind.Procedures:
+                Add("Nova procedure", CatalogKind.Procedure);
+                break;
+            case CatalogKind.Functions:
+                Add("Nova function", CatalogKind.Function);
+                break;
+            case CatalogKind.Packages:
+                Add("Novo package", CatalogKind.Package);
+                break;
+            case CatalogKind.Sequences:
+                Add("Nova sequence", CatalogKind.Sequence);
+                break;
+            case CatalogKind.Triggers or CatalogKind.TableTriggers:
+                Add("Novo trigger", CatalogKind.Trigger);
+                break;
+            case CatalogKind.Table or CatalogKind.Columns when item.Kind == CatalogKind.Table || item.Table?.Kind == CatalogKind.Table:
+                Add("Nova coluna", CatalogKind.Column);
+                break;
+            case CatalogKind.Indexes:
+                Add("Novo índice", CatalogKind.Index);
+                break;
+        }
+
+        return templates;
+
+        void Add(string title, CatalogKind kind)
+        {
+            var table = item.Kind == CatalogKind.Table ? item : item.Table;
+            if (WriteTemplate(kind, item.Database, table is null ? null : WriteName(table)) is { } text) templates.Add(new CatalogTemplate(title, text));
+        }
+    }
+
+    /// <summary>Um CREATE de exemplo, que funciona como está, ou nulo se não faz sentido neste banco.</summary>
+    /// <param name="database">Banco ou, no Oracle, esquema.</param>
+    /// <param name="table">Nome da tabela escolhida, já com aspas se precisar, ou nulo.</param>
+    protected abstract string? WriteTemplate(CatalogKind kind, string database, string? table);
 
     protected abstract string Quote(string name);
 

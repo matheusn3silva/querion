@@ -103,7 +103,10 @@ public sealed class PostgresCatalogTests
 
         var clients = items.Single(i => i.Name == "clientes");
         var trigger = (await catalog.ListAsync(Folder(clients, CatalogKind.TableTriggers))).Single();
-        StringAssert.StartsWith(await catalog.ReadCodeAsync(trigger), "CREATE TRIGGER gravou BEFORE INSERT ON");
+        var triggerCode = (await catalog.ReadCodeAsync(trigger))!;
+        StringAssert.StartsWith(triggerCode, $"CREATE OR REPLACE FUNCTION {Simple}.ao_gravar()");
+        StringAssert.Contains(triggerCode, "CREATE TRIGGER gravou BEFORE INSERT ON");
+        await TestServer.ExecuteAsync(triggerCode);
     }
 
     /// <summary>Nenhum nome reservado pode sair sem aspas. Quem sabe quais são é o servidor.</summary>

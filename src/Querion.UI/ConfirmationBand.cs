@@ -41,7 +41,9 @@ internal sealed class ConfirmationBand : Panel
     {
         var rows = change.DescribeRows();
         var place = $"em **{change.Database}** ({connection})";
-        title.Text = rows is null
+        title.Text = change.Structure is { } structure
+            ? $"**{structure}**{(rows is null ? "" : $", com {rows} {(change.Rows == 1 ? "alterada" : "alteradas")},")} {place}"
+            : rows is null
             ? $"Há uma alteração aberta {place}"
             : $"**{char.ToUpper(rows[0])}{rows.Substring(1)}** {(change.Rows == 1 ? "será alterada" : "serão alteradas")} {place}";
 

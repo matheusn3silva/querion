@@ -302,6 +302,10 @@ internal sealed class MainForm : Form
         var tab = new WorkTab();
         tab.Changed += OnTabChanged;
         tab.ActionRequested += action => Perform(action);
+        tab.StructureChanged += changed =>
+        {
+            if (changed.Catalog is { } catalog && explorers.TryGetValue(catalog, out var explorer)) explorer.Reload(changed.Query!.Session.Databases);
+        };
         tabs.Add(tab);
         body.Controls.Add(tab);
         return tab;

@@ -37,6 +37,9 @@ internal sealed class DatabaseSession : IDisposable
     private volatile PendingChange? pending;
     private Timer? undoTimer;
     private bool hasTemporaryTables;
+
+    /// <summary>A execução atual tem comandos que valem na hora.</summary>
+    private volatile bool isImmediate;
     private volatile bool disposed;
 
     private DatabaseSession(
@@ -60,8 +63,8 @@ internal sealed class DatabaseSession : IDisposable
     /// <summary>Banco em uso.</summary>
     public string Database { get; private set; }
 
-    /// <summary>Bancos que o usuário pode abrir.</summary>
-    public IReadOnlyList<string> Databases { get; }
+    /// <summary>Bancos que o usuário pode abrir. Muda quando um script cria ou apaga um banco.</summary>
+    public IReadOnlyList<string> Databases { get; private set; }
 
     /// <summary>Tempo para o usuário decidir antes de a alteração ser desfeita sozinha.</summary>
     public TimeSpan ConfirmationLimit { get; set; } = TimeSpan.FromMinutes(2);
@@ -157,6 +160,7 @@ internal sealed class DatabaseSession : IDisposable
             }
 
             current = run;
+            isImmediate = plan.Mode == ScriptMode.Immediate;
             run.Completion = Task.Run(() => RunAsync(run, plan, rowLimit, change));
             return run;
         }
@@ -172,14 +176,24 @@ internal sealed class DatabaseSession : IDisposable
         if (run is null || run.Outcome != QueryOutcome.Running) return;
 
         _ = Task.Run(run.Cancel);
-        var grace = pending is null ? CancelGrace : PendingCancelGrace;
+        var grace = pending is null && !isImmediate ? CancelGrace : PendingCancelGrace;
         var finished = await Task.WhenAny(run.Completion, Task.Delay(grace)).ConfigureAwait(false);
         if (finished == run.Completion) return;
 
         lock (gate)
         {
             if (run.Completion.IsCompleted) return;
-            run.Finish(QueryOutcome.Cancelled, "Consulta cancelada. O servidor demorou a responder, então a conexão foi encerrada.");
+            if (isImmediate)
+            {
+                run.Finish(QueryOutcome.Cancelled, new QueryNote(
+                    "Não dá para saber como o comando terminou",
+                    "O servidor demorou a responder ao cancelamento, então a conexão foi encerrada. Confira como ficou antes de executar de novo."));
+            }
+            else
+            {
+                run.Finish(QueryOutcome.Cancelled, "Consulta cancelada. O servidor demorou a responder, então a conexão foi encerrada.");
+            }
+
             LosePending();
             CloseConnection();
         }
@@ -313,6 +327,7 @@ internal sealed class DatabaseSession : IDisposable
             if (change is not null) await CheckAsync(run, plan, rowLimit, change).ConfigureAwait(false);
             else if (await FindLostSettingAsync(run, plan).ConfigureAwait(false) is { } lost) run.Finish(QueryOutcome.Blocked, DescribeLost(lost));
             else if (plan.Mode == ScriptMode.Transaction) await ChangeAsync(run, plan, rowLimit).ConfigureAwait(false);
+            else if (plan.Mode == ScriptMode.Immediate) await ApplyAsync(run, plan, rowLimit).ConfigureAwait(false);
             else await ReadAsync(run, plan, rowLimit).ConfigureAwait(false);
         }
         catch (Exception) when (run.Token.IsCancellationRequested)
@@ -351,6 +366,90 @@ internal sealed class DatabaseSession : IDisposable
         else run.Finish(QueryOutcome.Failed, ExplainRead(failure, runner.CurrentLine, "Você pode executar com confirmação, como em um UPDATE.", offersChange: true));
     }
 
+    /// <summary>
+    /// Executa o que não pode ser desfeito, como apagar um banco. Não há transação nem confirmação depois: o usuário já leu o
+    /// aviso e autorizou antes.
+    /// </summary>
+    private async Task ApplyAsync(QueryRun run, ScriptPlan plan, int rowLimit)
+    {
+        var open = await EnsureOpenAsync(run.Token).ConfigureAwait(false);
+        RememberSettings(plan);
+        var runner = new ScriptRunner(run, open, plan, rowLimit);
+        Exception? failure = null;
+        QueryNote? problem = null;
+        try
+        {
+            await provider.PrepareImmediateAsync(open, run.Token).ConfigureAwait(false);
+            await runner.RunAsync().ConfigureAwait(false);
+            problem = await FindCodeErrorAsync(open, plan).ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            failure = error;
+        }
+
+        // Não há o que desfazer. Isto só devolve a conexão ao estado em que um SELECT não altera nada.
+        await RollbackOrCloseAsync(open).ConfigureAwait(false);
+        if (plan.ChangesServer) await RefreshDatabasesAsync(open).ConfigureAwait(false);
+        UpdateDatabase(open);
+        if (failure is null)
+        {
+            run.Finish(QueryOutcome.Completed, problem ?? new QueryNote($"Executado: {plan.DescribeStructure()}", "Já está valendo.", isProblem: false));
+        }
+        else if (run.Token.IsCancellationRequested)
+        {
+            run.Finish(QueryOutcome.Cancelled, new QueryNote(
+                "Execução cancelada", "O que o servidor já tinha terminado continua valendo. Confira como ficou antes de executar de novo."));
+        }
+        else
+        {
+            var reason = Explain(failure, runner.CurrentLine, plan);
+            var before = plan.Permanent.Count > 1 ? " Os comandos deste script que vieram antes do erro já estão valendo." : "";
+            run.Finish(QueryOutcome.Failed, new QueryNote(reason.Title, reason.Advice + before, reason.Original, reason.Line));
+        }
+    }
+
+    /// <summary>O Oracle guarda uma procedure com erro e só avisa quem pergunta.</summary>
+    private async Task<QueryNote?> FindCodeErrorAsync(DbConnection open, ScriptPlan plan)
+    {
+        foreach (var created in plan.CreatedCode)
+        {
+            CodeError? error;
+            try
+            {
+                using var limit = new CancellationTokenSource(PendingCancelGrace);
+                error = await provider.FindCodeErrorAsync(open, created.Code, limit.Token).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // O comando do usuário terminou bem. Só não deu para conferir.
+                return null;
+            }
+
+            if (error is null) continue;
+            return new QueryNote(
+                $"O código de {created.Code.Name} tem um erro",
+                $"O servidor guardou {created.Code.Type} {created.Code.Name} assim mesmo, e quem usar vai receber um erro. Corrija e execute de novo. {error.Advice}".Trim(),
+                error.Text,
+                created.Line + error.Line - 1);
+        }
+
+        return null;
+    }
+
+    private async Task RefreshDatabasesAsync(DbConnection open)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(PendingCancelGrace);
+            Databases = await provider.ListDatabasesAsync(open, limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // A lista antiga continua na tela. O comando do usuário não falhou por isso.
+        }
+    }
+
     /// <summary>Executa a alteração na transação do programa e deixa a decisão para o usuário.</summary>
     private async Task ChangeAsync(QueryRun run, ScriptPlan plan, int rowLimit)
     {
@@ -386,8 +485,13 @@ internal sealed class DatabaseSession : IDisposable
                 return;
             }
 
-            var reason = Explain(error, runner.CurrentLine);
-            run.Finish(QueryOutcome.Failed, new QueryNote(reason.Title, $"{reason.Advice} {safe}".Trim(), reason.Original, reason.Line));
+            var reason = Explain(error, runner.CurrentLine, plan);
+            run.Finish(QueryOutcome.Failed, new QueryNote(reason.Title, $"{reason.Advice} {safe}".Trim(), reason.Original, reason.Line)
+            {
+                Offer = plan.CanRunWithoutTransaction && Describe(error).Kind == DatabaseErrorKind.RefusesTransaction
+                    ? RetryOffer.WithoutTransaction
+                    : RetryOffer.None,
+            });
             return;
         }
 
@@ -405,7 +509,10 @@ internal sealed class DatabaseSession : IDisposable
 
         var rows = plan.CountsEveryRow || runner.AffectedRows > 0 ? runner.AffectedRows : null;
         var change = new PendingChange(
-            rows, !plan.CountsEveryRow, plan.Table, place, ended.Id != started.Id, ended.Id, ConfirmationLimit) { CanConfirm = !ended.IsDoomed };
+            rows, !plan.CountsEveryRow, plan.Table, place, ended.Id != started.Id, ended.Id, ConfirmationLimit, plan.DescribeStructure())
+        {
+            CanConfirm = !ended.IsDoomed,
+        };
         lock (gate)
         {
             if (disposed || !ReferenceEquals(connection, open)) return;
@@ -493,6 +600,7 @@ internal sealed class DatabaseSession : IDisposable
             if (wanted == ChangeResult.Saved)
             {
                 result = await SaveAsync(open, change).ConfigureAwait(false);
+                if (result == ChangeResult.Saved && change.Structure is not null) await RefreshDatabasesAsync(open).ConfigureAwait(false);
             }
             else
             {
@@ -579,12 +687,14 @@ internal sealed class DatabaseSession : IDisposable
     {
         var place = change.Table is null ? "" : $" em {change.Table}";
         var rows = change.DescribeRows();
-        var title = rows is null
+        var title = change.Structure is { } structure
+            ? $"Executado, e ainda não gravado: {structure}"
+            : rows is null
             ? "Executado, e ainda não gravado"
             : $"{char.ToUpper(rows[0], CultureInfo.CurrentCulture)}{rows.Substring(1)} {(change.Rows == 1 ? "alterada" : "alteradas")}{place}";
         var advice =
             "Para conferir, escreva um SELECT, selecione só ele e execute. Enquanto você não decide, o sistema do cliente pode ficar "
-            + "esperando por essas linhas.";
+            + (change.Structure is null ? "esperando por essas linhas." : "esperando por isso.");
         return change.MayHaveSaved
             ? new QueryNote(title, "Atenção: uma procedure encerrou a transação, e parte da alteração pode já ter sido gravada. " + advice)
             : new QueryNote(title, advice, isProblem: false);
@@ -613,13 +723,15 @@ internal sealed class DatabaseSession : IDisposable
                 note.Original,
                 note.Line)
             {
-                NeedsWriting = offersChange,
+                Offer = offersChange ? RetryOffer.AsChange : RetryOffer.None,
             };
     }
 
-    private QueryNote Explain(Exception error, int firstLine)
+    /// <param name="plan">Script em execução. Sem ele, um erro dentro de uma procedure não aponta para linha nenhuma.</param>
+    private QueryNote Explain(Exception error, int firstLine, ScriptPlan? plan = null)
     {
         var described = Describe(error);
-        return new QueryNote(described.Title, described.Advice, described.Original, firstLine + described.Line - 1);
+        var isInScript = described.CodeName is not { } code || plan?.Defines(code, firstLine) == true;
+        return new QueryNote(described.Title, described.Advice, described.Original, isInScript ? firstLine + described.Line - 1 : null);
     }
 }

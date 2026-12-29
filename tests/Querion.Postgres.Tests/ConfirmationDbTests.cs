@@ -121,7 +121,7 @@ public sealed class ConfirmationDbTests
         var run = session.Start(plan, 1000);
         await run.Completion;
         Assert.AreEqual("Esta consulta altera dados", run.Note!.Title, run.Note.Original);
-        Assert.IsTrue(run.Note.NeedsWriting);
+        Assert.AreEqual(RetryOffer.AsChange, run.Note.Offer);
 
         plan.TreatAsChange();
         run = session.Start(plan, 1000);
@@ -241,7 +241,7 @@ public sealed class ConfirmationDbTests
         await TestServer.RunAsync(session, Update);
         var check = await TestServer.RunAsync(session, select);
         Assert.AreEqual(succeeds ? QueryOutcome.Completed : QueryOutcome.Failed, check.Outcome, check.Note?.Original);
-        Assert.IsFalse(check.Note?.NeedsWriting ?? false);
+        Assert.AreEqual(RetryOffer.None, check.Note?.Offer ?? RetryOffer.None);
         Assert.IsNotNull(session.Pending, "A alteração se perdeu.");
 
         // Mais de um, para o ponto salvo de um não atrapalhar o próximo.

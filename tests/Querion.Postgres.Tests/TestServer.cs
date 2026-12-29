@@ -45,16 +45,16 @@ internal static class TestServer
         DatabaseSession.ConnectAsync(new PostgresProvider(), settings ?? Settings(), CancellationToken.None);
 
     /// <summary>Executa por fora do programa, em outra conexão, e já grava.</summary>
-    public static async Task ExecuteAsync(string sql)
+    public static async Task ExecuteAsync(string sql, string? database = null)
     {
-        using var session = await PgSession.OpenAsync(PgOptions.Create(Settings(), null), _ => { }, CancellationToken.None);
+        using var session = await PgSession.OpenAsync(PgOptions.Create(Settings(), database), _ => { }, CancellationToken.None);
         await session.ExecuteAsync(sql);
     }
 
     /// <summary>Lê de outra conexão, só o que está gravado.</summary>
-    public static async Task<string?> ReadAsync(string sql)
+    public static async Task<string?> ReadAsync(string sql, string? database = null)
     {
-        using var session = await PgSession.OpenAsync(PgOptions.Create(Settings(), null), _ => { }, CancellationToken.None);
+        using var session = await PgSession.OpenAsync(PgOptions.Create(Settings(), database), _ => { }, CancellationToken.None);
         return await ReadAsync(session, sql);
     }
 

@@ -26,7 +26,7 @@ internal sealed class OracleDialect : SqlDialect
     /// <summary>Comandos que só existem no SQL*Plus e no SQL Developer.</summary>
     private static readonly HashSet<string> ToolCommands = new(
         ("@ ACCEPT BREAK CLEAR COLUMN COMPUTE CONN CONNECT COPY DEFINE DESC DESCRIBE DISC DISCONNECT EXEC EXECUTE EXIT HOST PAUSE PRINT PROMPT " +
-         "QUIT REM REMARK SHO SHOW SPOOL SPO START TIMING TTITLE UNDEFINE VAR VARIABLE WHENEVER").Split(' '),
+         "QUIT REM REMARK SHO SHOW SHUTDOWN SPOOL SPO START STARTUP TIMING TTITLE UNDEFINE VAR VARIABLE WHENEVER").Split(' '),
         StringComparer.OrdinalIgnoreCase);
 
     private OracleDialect()
@@ -41,8 +41,8 @@ internal sealed class OracleDialect : SqlDialect
     public override bool IsKeyword(string word) => Keywords.Contains(word);
 
     /// <summary>
-    /// Um comando por envio, separados por ponto e vírgula ou por uma linha só com a barra. Um bloco de PL/SQL tem ponto e
-    /// vírgula dentro dele, então só a barra ou o fim do script o encerram.
+    /// Um comando por envio, separados por ponto e vírgula ou por uma linha só com a barra. Um bloco de PL/SQL, e o código de
+    /// uma procedure, trigger ou outro item, tem ponto e vírgula dentro dele, então só a barra ou o fim do script o encerram.
     /// </summary>
     public override List<SqlBatch> Split(string script)
     {
@@ -82,8 +82,16 @@ internal sealed class OracleDialect : SqlDialect
         {
             "BEGIN" or "DECLARE" => true,
             "WITH" => Word(index + 1) is "FUNCTION" or "PROCEDURE",
+            "CREATE" => IsCode(index + 1),
             _ => index + 1 < tokens.Count && IsSymbol(index, '<') && IsSymbol(index + 1, '<'),
         };
+
+        // CREATE [OR REPLACE] [EDITIONABLE | NONEDITIONABLE] PROCEDURE. No JAVA, há outras opções no meio.
+        bool IsCode(int index)
+        {
+            while (Word(index) is "OR" or "REPLACE" or "EDITIONABLE" or "NONEDITIONABLE" or "AND" or "RESOLVE" or "COMPILE" or "NOFORCE") index++;
+            return Word(index) is "FUNCTION" or "JAVA" or "LIBRARY" or "PACKAGE" or "PROCEDURE" or "TRIGGER" or "TYPE";
+        }
     }
 
     public override IReadOnlyList<SqlStatement> Classify(string batch) => OracleClassifier.Classify(batch);
@@ -94,13 +102,13 @@ internal sealed class OracleDialect : SqlDialect
             $"{statement.Command} está bloqueado no Querion",
             "O Querion já abre a transação por você, e quem grava é o botão Confirmar. Tire do script o COMMIT e o ROLLBACK e execute "
                 + "de novo." + NothingRan),
-        { Kind: SqlStatementKind.Structure, Command: "ALTER SESSION" } => new QueryNote(
+        { Kind: SqlStatementKind.Forbidden, Command: "ALTER SESSION" } => new QueryNote(
             "Esta opção do ALTER SESSION está bloqueada no Querion",
             "Só dá para trocar, uma de cada vez, o CURRENT_SCHEMA e as opções de idioma e formato, como NLS_DATE_FORMAT." + NothingRan),
-        { Kind: SqlStatementKind.Structure } => new QueryNote(
+        { Kind: SqlStatementKind.Forbidden } => new QueryNote(
             $"{statement.Command} está bloqueado no Querion",
-            "O Querion consulta e altera dados, mas não muda a estrutura nem administra o banco. No Oracle, esse comando também gravaria "
-                + "qualquer alteração pendente." + NothingRan),
+            "Dentro de um bloco, esse comando gravaria na hora as alterações que ainda esperam a sua confirmação. Execute-o sozinho, "
+                + "fora do BEGIN e do END." + NothingRan),
         { Kind: SqlStatementKind.Unknown } when statement.Command.ToUpperInvariant() is "EXEC" or "EXECUTE" => new QueryNote(
             "EXEC só existe no SQL*Plus e no SQL Developer", "Para chamar uma procedure, escreva BEGIN nome_da_procedure; END;" + NothingRan),
         { Kind: SqlStatementKind.Unknown } when statement.Command.ToUpperInvariant() == "SET" || ToolCommands.Contains(statement.Command) => new QueryNote(
