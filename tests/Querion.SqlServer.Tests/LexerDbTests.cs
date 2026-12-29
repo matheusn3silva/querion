@@ -73,7 +73,8 @@ public sealed class LexerDbTests
             var script = before + " " + command;
             if (!IsAccepted(script)) continue;
             var plan = TSqlDialect.Instance.CreatePlan(script, 1);
-            Assert.IsTrue(plan.Problem is not null || plan.Mode == ScriptMode.Transaction, "Passou sem aviso nem confirmação: " + script);
+            var isSeen = plan.Problem is not null || plan.Mode == ScriptMode.Transaction || plan is { Mode: ScriptMode.Immediate, IsAuthorized: false };
+            Assert.IsTrue(isSeen, "Passou sem aviso nem confirmação: " + script);
         }
     }
 

@@ -52,6 +52,20 @@ internal sealed class CatalogSession(IDatabaseProvider provider, ConnectionSetti
         }
     }
 
+    /// <summary>Fecha a conexão e espera o servidor saber disso. Um banco com alguém conectado não pode ser apagado.</summary>
+    public async Task CloseAsync()
+    {
+        await turn.WaitAsync(closing.Token).ConfigureAwait(false);
+        try
+        {
+            if (Interlocked.Exchange(ref connection, null) is { } old) await Task.Run(old.Dispose).ConfigureAwait(false);
+        }
+        finally
+        {
+            turn.Release();
+        }
+    }
+
     public void Dispose()
     {
         closing.Cancel();

@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
 using Querion.Core.Catalog;
+using Querion.Core.Sql;
 
 namespace Querion.SqlServer;
 
@@ -14,6 +18,86 @@ internal sealed class SqlServerCatalog : DatabaseCatalog
         [CatalogKind.Tables, CatalogKind.Views, CatalogKind.Procedures, CatalogKind.Functions];
 
     public override string WriteFirstRows(CatalogItem item) => $"SELECT TOP {FirstRows} *\r\nFROM {WriteName(item)}";
+
+    /// <summary>
+    /// O servidor guarda o texto do CREATE. Aqui ele vira ALTER, para executar de novo depois de mudar. Os ajustes que valiam
+    /// quando o código foi criado são guardados com ele, então precisam ser os mesmos.
+    /// </summary>
+    public override async Task<string?> ReadCodeAsync(DbConnection connection, CatalogItem item, CancellationToken token)
+    {
+        var rows = await ReadAsync(connection, CreateCodeQuery(item), token).ConfigureAwait(false);
+        if (rows.Count == 0 || rows[0][0].Length == 0) return null;
+        var settings = "";
+        if (rows[0][1] == "0") settings += "SET ANSI_NULLS OFF\r\n";
+        if (rows[0][2] == "0") settings += "SET QUOTED_IDENTIFIER OFF\r\n";
+        return (settings.Length > 0 ? settings + "GO\r\n" : "") + ToAlter(rows[0][0]);
+    }
+
+    /// <summary>Troca o primeiro CREATE por ALTER. "CREATE OR ALTER" já serve para as duas coisas.</summary>
+    internal static string ToAlter(string code)
+    {
+        const string create = "CREATE";
+        var words = SqlLexer.Tokenize(code).FindAll(token => token.Kind is not (SqlTokenKind.Whitespace or SqlTokenKind.Comment));
+        if (words.Count < 2 || !Is(0, create) || Is(1, "OR")) return code;
+        return code.Substring(0, words[0].Start) + "ALTER" + code.Substring(words[0].Start + create.Length);
+
+        bool Is(int index, string word) => words[index].Length == word.Length
+            && string.Compare(code, words[index].Start, word, 0, word.Length, StringComparison.OrdinalIgnoreCase) == 0;
+    }
+
+    protected override string? WriteTemplate(CatalogKind kind, string database, string? table) => kind switch
+    {
+        CatalogKind.Database => "CREATE DATABASE NovoBanco",
+        CatalogKind.Table =>
+            """
+            CREATE TABLE dbo.NovaTabela (
+                Id int IDENTITY(1, 1) NOT NULL PRIMARY KEY,
+                Nome varchar(100) NOT NULL,
+                Criado datetime NOT NULL DEFAULT GETDATE()
+            )
+            """,
+        CatalogKind.Column => $"ALTER TABLE {table} ADD NovaColuna varchar(100) NULL",
+        CatalogKind.Index => $"CREATE INDEX IX_NovoIndice ON {table} (Coluna)",
+        CatalogKind.View =>
+            """
+            CREATE VIEW dbo.NovaView
+            AS
+            SELECT name AS Nome, create_date AS Criado
+            FROM sys.tables
+            """,
+        CatalogKind.Procedure =>
+            """
+            CREATE PROCEDURE dbo.NovaProcedure
+                @Id int
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+
+                SELECT @Id AS Id;
+            END
+            """,
+        CatalogKind.Function =>
+            """
+            CREATE FUNCTION dbo.NovaFunction (@Valor decimal(10, 2))
+            RETURNS decimal(10, 2)
+            AS
+            BEGIN
+                RETURN @Valor * 2;
+            END
+            """,
+        CatalogKind.Trigger when table is not null =>
+            $"""
+            CREATE TRIGGER NovoTrigger ON {table}
+            AFTER INSERT, UPDATE
+            AS
+            BEGIN
+                SET NOCOUNT ON;
+
+                -- As linhas novas ficam em inserted, e as antigas, em deleted.
+            END
+            """,
+        _ => null,
+    };
 
     protected override string Quote(string name) => $"[{name.Replace("]", "]]")}]";
 
@@ -77,7 +161,7 @@ internal sealed class SqlServerCatalog : DatabaseCatalog
     };
 
     protected override string CreateCodeQuery(CatalogItem item) =>
-        $"{Start}SELECT definition FROM sys.sql_modules WHERE object_id = {NumberOf(item)}";
+        $"{Start}SELECT definition, CAST(uses_ansi_nulls AS int), CAST(uses_quoted_identifier AS int) FROM sys.sql_modules WHERE object_id = {NumberOf(item)}";
 
     private static string ListObjects(string types) =>
         $"""

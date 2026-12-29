@@ -88,18 +88,10 @@ public sealed class ClassifierTests
     [DataRow("SET TRANSACTION READ WRITE", "SET TRANSACTION")]
     [DataRow("SET LOCAL TRANSACTION READ WRITE", "SET TRANSACTION")]
     [DataRow("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE", "SET TRANSACTION")]
-    [DataRow("CREATE TABLE x (a int)", "CREATE TABLE")]
-    [DataRow("CREATE TEMP TABLE x (a int)", "CREATE TEMP")]
-    [DataRow("ALTER TABLE x ADD b int", "ALTER TABLE")]
-    [DataRow("DROP TABLE x", "DROP TABLE")]
-    [DataRow("TRUNCATE x", "TRUNCATE X")]
-    [DataRow("GRANT ALL ON x TO y", "GRANT")]
-    [DataRow("VACUUM", "VACUUM")]
-    [DataRow("SELECT * INTO x FROM t", "SELECT INTO")]
-    [DataRow("WITH a AS (SELECT 1) SELECT * INTO TEMP x FROM a", "SELECT INTO")]
+    [DataRow("LOAD 'x'", "LOAD")]
     [DataRow("COPY t TO PROGRAM 'x'", "COPY")]
     [DataRow("COPY (SELECT 1) TO STDOUT", "COPY")]
-    public void Transacao_e_estrutura_sao_bloqueadas(string sql, string command)
+    public void Transacao_e_copia_sao_bloqueadas(string sql, string command)
     {
         foreach (var script in new[] { sql, "SELECT 1; " + sql, "UPDATE t SET a = 1 WHERE id = 1;\n" + sql + ";" })
         {

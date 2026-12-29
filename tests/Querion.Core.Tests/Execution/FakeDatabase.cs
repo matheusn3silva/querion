@@ -35,6 +35,11 @@ internal sealed class FakeDatabase : IDatabaseProvider
 
     public int Cancels;
 
+    public IReadOnlyList<string> Databases { get; set; } = ["Vendas"];
+
+    /// <summary>Tipo do erro que <see cref="Describe"/> informa.</summary>
+    public DatabaseErrorKind ErrorKind { get; set; }
+
     /// <summary>Se definido, a confirmação falha com este erro.</summary>
     public Exception CommitError { get; set; }
 
@@ -65,7 +70,7 @@ internal sealed class FakeDatabase : IDatabaseProvider
     }
 
     public Task<IReadOnlyList<string>> ListDatabasesAsync(DbConnection connection, CancellationToken token) =>
-        Task.FromResult<IReadOnlyList<string>>(["Vendas"]);
+        Task.FromResult(Databases);
 
     public Task ChangeDatabaseAsync(DbConnection connection, string database, CancellationToken token) => Task.CompletedTask;
 
@@ -76,6 +81,17 @@ internal sealed class FakeDatabase : IDatabaseProvider
         fake.HasTransaction = true;
         return Task.FromResult(fake.Transaction);
     }
+
+    public Task PrepareImmediateAsync(DbConnection connection, CancellationToken token)
+    {
+        Log(connection, "[NA HORA]");
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Erro que o servidor diz ter achado em um código recém-criado, ou nulo.</summary>
+    public CodeError CodeError { get; set; }
+
+    public Task<CodeError> FindCodeErrorAsync(DbConnection connection, CodeReference code, CancellationToken token) => Task.FromResult(CodeError);
 
     public Task<TransactionState> ReadTransactionAsync(DbConnection connection, CancellationToken token)
     {
@@ -116,7 +132,7 @@ internal sealed class FakeDatabase : IDatabaseProvider
         return (FakeConnection)connection;
     }
 
-    public DatabaseError Describe(Exception error, string database) => new("Erro de teste", "O que fazer", error.Message, line: 2);
+    public DatabaseError Describe(Exception error, string database) => new("Erro de teste", "O que fazer", error.Message, line: 2, ErrorKind);
 }
 
 internal sealed class FakeConnection(FakeDatabase database) : DbConnection
@@ -293,6 +309,8 @@ internal sealed class FakeCatalog : DatabaseCatalog
     public override string WriteFirstRows(CatalogItem item) => $"SELECT TOP {FirstRows} *\r\nFROM {WriteName(item)}";
 
     protected override string Quote(string name) => $"[{name}]";
+
+    protected override string WriteTemplate(CatalogKind kind, string database, string table) => $"[MODELO {kind} {table ?? database}]";
 
     protected override string CreateQuery(CatalogItem folder) => $"[LISTA {folder.Kind} {folder.Table?.Name ?? folder.Database}]";
 

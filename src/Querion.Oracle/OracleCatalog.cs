@@ -51,6 +51,74 @@ internal sealed class OracleCatalog : DatabaseCatalog
         return code.Append("\n/\n").ToString();
     }
 
+    protected override string? WriteTemplate(CatalogKind kind, string database, string? table)
+    {
+        var schema = Quote(database);
+        return kind switch
+        {
+            CatalogKind.Table =>
+                $"""
+                CREATE TABLE {schema}.NOVA_TABELA (
+                    ID NUMBER(10) NOT NULL PRIMARY KEY,
+                    NOME VARCHAR2(100) NOT NULL,
+                    CRIADO DATE DEFAULT SYSDATE NOT NULL
+                );
+                """,
+            CatalogKind.Column => $"ALTER TABLE {table} ADD (NOVA_COLUNA VARCHAR2(100));",
+            CatalogKind.Index => $"CREATE INDEX {schema}.NOVO_INDICE ON {table} (COLUNA);",
+            CatalogKind.Sequence => $"CREATE SEQUENCE {schema}.NOVA_SEQUENCE;",
+            CatalogKind.View =>
+                $"""
+                CREATE OR REPLACE VIEW {schema}.NOVA_VIEW AS
+                SELECT table_name AS TABELA
+                FROM user_tables;
+                """,
+            CatalogKind.Procedure =>
+                $"""
+                CREATE OR REPLACE PROCEDURE {schema}.NOVA_PROCEDURE (P_ID IN NUMBER) IS
+                BEGIN
+                    DBMS_OUTPUT.PUT_LINE('Código ' || P_ID);
+                END;
+                /
+                """,
+            CatalogKind.Function =>
+                $"""
+                CREATE OR REPLACE FUNCTION {schema}.NOVA_FUNCTION (P_VALOR IN NUMBER) RETURN NUMBER IS
+                BEGIN
+                    RETURN P_VALOR * 2;
+                END;
+                /
+                """,
+            CatalogKind.Package =>
+                $"""
+                CREATE OR REPLACE PACKAGE {schema}.NOVO_PACKAGE IS
+                    FUNCTION DOBRO (P_VALOR IN NUMBER) RETURN NUMBER;
+                END;
+                /
+
+                CREATE OR REPLACE PACKAGE BODY {schema}.NOVO_PACKAGE IS
+                    FUNCTION DOBRO (P_VALOR IN NUMBER) RETURN NUMBER IS
+                    BEGIN
+                        RETURN P_VALOR * 2;
+                    END;
+                END;
+                /
+                """,
+            CatalogKind.Trigger =>
+                $"""
+                CREATE OR REPLACE TRIGGER {schema}.NOVO_TRIGGER
+                BEFORE INSERT OR UPDATE ON {table ?? schema + ".TABELA"}
+                FOR EACH ROW
+                BEGIN
+                    -- A linha nova fica em :NEW, e a antiga, em :OLD.
+                    NULL;
+                END;
+                /
+                """,
+            _ => null,
+        };
+    }
+
     /// <summary>Sem aspas quando dá. O servidor passa para maiúsculas o que vem sem elas.</summary>
     protected override string Quote(string name) =>
         name.Length > 0 && name[0] is >= 'A' and <= 'Z'

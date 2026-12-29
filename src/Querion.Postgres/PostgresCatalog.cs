@@ -16,6 +16,68 @@ internal sealed class PostgresCatalog : DatabaseCatalog
 
     public override string WriteFirstRows(CatalogItem item) => $"SELECT *\r\nFROM {WriteName(item)}\r\nLIMIT {FirstRows}";
 
+    protected override string? WriteTemplate(CatalogKind kind, string database, string? table) => kind switch
+    {
+        CatalogKind.Database => "CREATE DATABASE novo_banco;",
+        CatalogKind.Table =>
+            """
+            CREATE TABLE nova_tabela (
+                id serial PRIMARY KEY,
+                nome varchar(100) NOT NULL,
+                criado timestamp NOT NULL DEFAULT now()
+            );
+            """,
+        CatalogKind.Column => $"ALTER TABLE {table} ADD COLUMN nova_coluna varchar(100);",
+        CatalogKind.Index => $"CREATE INDEX novo_indice ON {table} (coluna);",
+        CatalogKind.Sequence => "CREATE SEQUENCE nova_sequence;",
+        CatalogKind.View =>
+            """
+            CREATE OR REPLACE VIEW nova_view AS
+            SELECT schemaname AS esquema, tablename AS tabela
+            FROM pg_tables;
+            """,
+        CatalogKind.Procedure =>
+            """
+            CREATE OR REPLACE PROCEDURE nova_procedure(codigo integer)
+            LANGUAGE plpgsql
+            AS $$
+            BEGIN
+                RAISE NOTICE 'Código %', codigo;
+            END;
+            $$;
+            """,
+        CatalogKind.Function =>
+            """
+            CREATE OR REPLACE FUNCTION nova_function(valor numeric)
+            RETURNS numeric
+            LANGUAGE plpgsql
+            AS $$
+            BEGIN
+                RETURN valor * 2;
+            END;
+            $$;
+            """,
+
+        // O código fica em uma function, e o trigger só a chama. EXECUTE PROCEDURE funciona em todas as versões.
+        CatalogKind.Trigger when table is not null =>
+            $"""
+            CREATE OR REPLACE FUNCTION novo_trigger_codigo()
+            RETURNS trigger
+            LANGUAGE plpgsql
+            AS $$
+            BEGIN
+                -- A linha nova fica em NEW, e a antiga, em OLD.
+                RETURN NEW;
+            END;
+            $$;
+
+            CREATE TRIGGER novo_trigger
+            BEFORE INSERT OR UPDATE ON {table}
+            FOR EACH ROW EXECUTE PROCEDURE novo_trigger_codigo();
+            """,
+        _ => null,
+    };
+
     /// <summary>Sem aspas quando dá, como todo mundo escreve. O servidor passa para minúsculas o que vem sem elas.</summary>
     protected override string Quote(string name) =>
         name.Length > 0 && name[0] is (>= 'a' and <= 'z') or '_'
@@ -83,7 +145,15 @@ internal sealed class PostgresCatalog : DatabaseCatalog
                 || oid::regclass::text || ' AS' || pg_catalog.chr(10) || pg_catalog.pg_get_viewdef(oid, true)
             FROM pg_catalog.pg_class WHERE oid = {NumberOf(item)}
             """,
-        CatalogKind.Trigger => $"SELECT pg_catalog.pg_get_triggerdef({NumberOf(item)}, true)",
+        // O que o trigger faz está em uma function. Ele mesmo não tem ALTER em todas as versões, então sai e entra de novo.
+        CatalogKind.Trigger =>
+            $"""
+            SELECT CASE WHEN l.lanname IN ('sql', 'plpgsql') THEN pg_catalog.rtrim(pg_catalog.pg_get_functiondef(p.oid), pg_catalog.chr(10)) || ';' || pg_catalog.repeat(pg_catalog.chr(10), 2) ELSE '' END
+                || 'DROP TRIGGER IF EXISTS ' || pg_catalog.quote_ident(t.tgname) || ' ON ' || t.tgrelid::regclass::text || ';' || pg_catalog.chr(10)
+                || pg_catalog.pg_get_triggerdef(t.oid, true) || ';'
+            FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid JOIN pg_catalog.pg_language l ON l.oid = p.prolang
+            WHERE t.oid = {NumberOf(item)}
+            """,
         _ => $"SELECT pg_catalog.pg_get_functiondef({NumberOf(item)})",
     };
 

@@ -18,7 +18,7 @@ Vale a intenção, não o pixel: use controles do Windows Forms, sem imitar somb
 | `08-confirmar-ou-desfazer.png` | Alteração feita e ainda não gravada, com contagem | 3 |
 | `08b-conferir-com-select.png` | `SELECT` na mesma aba, para ver as linhas antes de confirmar | 3 |
 | `09-update-sem-where.png` | Aviso antes de executar. `DELETE` e `EXEC` usam o mesmo formato | 3 |
-| `10-comando-bloqueado.png` | Comando de estrutura recusado | 3 |
+| `10-comando-bloqueado.png` | Comando recusado. Desde os comandos de estrutura, só `SHUTDOWN` e semelhantes chegam aqui | 3 |
 | `11-fechar-com-pendencia.png` | Fechar aba, ou o programa, com alteração pendente | 3 |
 
 ## Estrutura da janela
@@ -75,6 +75,7 @@ Vermelho fica fora da lista de propósito: ele significa perigo. A cor nunca é 
 ## Regras de comportamento
 
 - **Em aviso, o botão azul é sempre o caminho seguro.** Ele já vem com o foco. Nas janelas de aviso, Enter e Esc levam a ele. Na faixa de confirmação, só Enter com o foco no botão: Esc continua sendo parar a execução. O caminho arriscado tem só contorno, vermelho quando atinge a tabela inteira.
+- **No aviso de algo sem volta que apaga dados,** há um campo para escrever o nome. O foco começa nele, o botão vermelho fica desligado até o nome conferir, e Enter volta ao editor enquanto isso.
 - O botão diz o que faz, com o número: "Confirmar 12 linhas", e não "OK".
 - Com alteração pendente, o botão vira **Executar SELECT**, **Banco** fica travado, e a aba mostra "pendente", mesmo quando não é a ativa.
 - A contagem continua se o usuário trocar de aba. Ao zerar, desfaz e avisa em Mensagens.

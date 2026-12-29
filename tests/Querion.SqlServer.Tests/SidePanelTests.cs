@@ -326,7 +326,7 @@ public sealed class SidePanelTests
         await ScreenTest.WaitAsync(() => ScreenTest.Dialog is { Visible: true } || screen.Footer.Status == "Script salvo: " + name);
     }
 
-    private static DbDataReader Answer(string sql) => sql switch
+    internal static DbDataReader Answer(string sql) => sql switch
     {
         "[LISTA Tables Vendas]" => Rows(["dbo", "Clientes", "", "1"], ["dbo", "Itens", "", "2"], ["dbo", "Pedidos", "", "3"], ["fiscal", "Notas", "", "4"]),
         "[LISTA Columns Pedidos]" => Rows(

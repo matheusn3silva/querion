@@ -25,6 +25,9 @@ internal sealed class WorkTab : Panel, ITabInfo
     /// <summary>Mudou o título, a cor ou o conteúdo.</summary>
     public event Action<WorkTab>? Changed;
 
+    /// <summary>Um script mudou o que existe no banco.</summary>
+    public event Action<WorkTab>? StructureChanged;
+
     /// <summary>Um botão da consulta pediu uma ação da janela. O texto é um código de <see cref="ShortcutMap"/>.</summary>
     public event Action<string>? ActionRequested;
 
@@ -62,6 +65,7 @@ internal sealed class WorkTab : Panel, ITabInfo
         baseTitle = $"{connection.Name} · {connection.Session.Settings.User ?? "Windows"}";
         Query = new QueryView(connection);
         Query.PendingChanged += () => Changed?.Invoke(this);
+        Query.StructureChanged += () => StructureChanged?.Invoke(this);
         Query.ActionRequested += action => ActionRequested?.Invoke(action);
 
         SuspendLayout();

@@ -45,7 +45,10 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
                 }
                 catch (Exception error)
                 {
+                    // Fechar a janela perguntaria sobre a alteração pendente, e o motivo da falha não apareceria.
                     failure = error;
+                    Application.ExitThread();
+                    return;
                 }
 
                 form.Close();
@@ -97,6 +100,9 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
     public static WarningDialog? Dialog => Application.OpenForms.OfType<WarningDialog>().SingleOrDefault();
 
     public Button Button(string text) => All<Button>(Tab).Single(b => (b.AccessibleName ?? b.Text) == text);
+
+    /// <summary>O botão está à vista.</summary>
+    public bool HasButton(string text) => All<Button>(Tab).Any(b => b.Visible && (b.AccessibleName ?? b.Text) == text);
 
     public T Find<T>(string name)
         where T : Control => All<T>(Tab).Single(c => (c.AccessibleName ?? c.Text) == name);
@@ -244,6 +250,19 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
         Directory.CreateDirectory(folder);
         using var image = new Bitmap(window.Width, window.Height);
         window.DrawToBitmap(image, new Rectangle(Point.Empty, window.Size));
+        image.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
+    }
+
+    /// <summary>Guarda uma imagem de um menu aberto.</summary>
+    public async Task CaptureMenuAsync(string name, ContextMenuStrip menu)
+    {
+        var folder = Environment.GetEnvironmentVariable("QUERION_CAPTURAS");
+        if (string.IsNullOrEmpty(folder)) return;
+
+        await Task.Delay(200);
+        Directory.CreateDirectory(folder);
+        using var image = new Bitmap(menu.Width, menu.Height);
+        menu.DrawToBitmap(image, new Rectangle(Point.Empty, menu.Size));
         image.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
     }
 

@@ -46,8 +46,12 @@ public sealed class SqlServerCatalogTests
     }
 
     [ClassCleanup]
-    public static void Limpa() => LocalDb.Execute(
-        $"IF DB_ID(N'{Database.Replace("'", "''")}') IS NOT NULL BEGIN ALTER DATABASE {Quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {Quoted} END");
+    public static void Limpa()
+    {
+        // A limpeza roda mesmo quando a preparação desistiu por falta do LocalDB.
+        if (LocalDb.IsInstalled) LocalDb.Execute(
+            $"IF DB_ID(N'{Database.Replace("'", "''")}') IS NOT NULL BEGIN ALTER DATABASE {Quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {Quoted} END");
+    }
 
     [TestInitialize]
     public void Abre() => catalog = new CatalogSession(new SqlServerProvider(), new ConnectionSettings(LocalDb.Server));
@@ -97,10 +101,14 @@ public sealed class SqlServerCatalogTests
         }
 
         var procedures = await ListAsync(CatalogKind.Procedures);
-        Assert.AreEqual("CREATE PROCEDURE dbo.[Fechar ação] @id int AS\nSELECT 'ação' AS a -- fim", await catalog.ReadCodeAsync(procedures[0]));
+        var code = await catalog.ReadCodeAsync(procedures[0]);
+        Assert.AreEqual("ALTER PROCEDURE dbo.[Fechar ação] @id int AS\nSELECT 'ação' AS a -- fim", code);
+        Run(code!);
         Assert.IsNull(await catalog.ReadCodeAsync(procedures[1]));
         var trigger = (await catalog.ListAsync(Folder((await ListAsync(CatalogKind.Tables))[0], CatalogKind.TableTriggers))).Single();
-        StringAssert.StartsWith(await catalog.ReadCodeAsync(trigger), "CREATE TRIGGER dbo.AoGravar");
+        code = await catalog.ReadCodeAsync(trigger);
+        StringAssert.StartsWith(code, "ALTER TRIGGER dbo.AoGravar");
+        Run(code!);
     }
 
     /// <summary>Criar uma tabela trava as visões do banco até confirmar. A árvore avisa, em vez de esperar para sempre.</summary>

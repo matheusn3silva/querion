@@ -62,6 +62,26 @@ internal abstract class StatementReader(string sql, List<SqlToken> tokens)
         return name;
     }
 
+    /// <summary>As palavras de uma posição até outra, como "CREATE UNIQUE INDEX".</summary>
+    protected string JoinWords(int first, int last)
+    {
+        var text = WordAt(first);
+        for (var i = first + 1; i <= last; i++) text += " " + WordAt(i);
+        return text;
+    }
+
+    /// <summary>A primeira palavra conhecida logo depois do comando, como TABLE em "CREATE UNLOGGED TABLE", ou -1.</summary>
+    protected int FindItem(HashSet<string> items, int command)
+    {
+        const int maximumWords = 6;
+        for (var i = command + 1; i <= command + maximumWords && WordAt(i).Length > 0; i++)
+        {
+            if (items.Contains(WordAt(i))) return i;
+        }
+
+        return -1;
+    }
+
     protected bool IsName(int index) => index < Tokens.Count && Tokens[index].Kind is SqlTokenKind.Word or SqlTokenKind.QuotedName;
 
     protected bool IsSymbol(int index, char symbol) =>

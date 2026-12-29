@@ -1,8 +1,11 @@
 using System;
 using System.Data;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Querion.Core.Drivers;
+using Querion.Core.Sql;
+using Querion.Oracle.Sql;
 
 namespace Querion.Oracle.Protocol;
 
@@ -17,6 +20,9 @@ internal enum OraGuard
 
     /// <summary>Só ler, dentro da transação que espera a confirmação. O que o comando fizer é desfeito em seguida.</summary>
     Check,
+
+    /// <summary>Sem transação: o comando vale na hora. Só para o que o usuário autorizou sabendo que não tem volta.</summary>
+    Immediate,
 }
 
 /// <summary>
@@ -26,12 +32,21 @@ internal enum OraGuard
 internal sealed class OraConnection : DriverConnection
 {
     private const string CheckPoint = "querion_confere";
+    private const string BeginReading = "SET TRANSACTION READ ONLY";
+
+    /// <summary>O Oracle recusa ler, em uma transação somente leitura, uma tabela criada há um ou dois segundos.</summary>
+    private const int JustCreated = 1466;
+
+    private static readonly TimeSpan JustCreatedLimit = TimeSpan.FromSeconds(6);
 
     private static readonly TimeSpan OpenLimit = TimeSpan.FromSeconds(15);
 
     private readonly OraOptions options;
     private string schema = "";
     private bool hasCheckPoint;
+
+    /// <summary>Proteção usada no último comando do usuário.</summary>
+    private OraGuard applied;
 
     private OraConnection(OraSession session, OraOptions options)
     {
@@ -83,10 +98,14 @@ internal sealed class OraConnection : DriverConnection
     /// <summary>Executa um comando do usuário com a proteção de <see cref="Guard"/>.</summary>
     public OraResult Start(string sql, CancellationToken token)
     {
-        switch (Guard)
+        // Entre os comandos sem volta pode haver um SELECT. Ele continua sem poder alterar nada.
+        applied = Guard == OraGuard.Immediate && !IsStructure(sql) ? OraGuard.ReadOnly : Guard;
+        switch (applied)
         {
             case OraGuard.ReadOnly when !Session.HasTransaction:
-                Session.Execute("SET TRANSACTION READ ONLY", token);
+                Session.Execute(BeginReading, token);
+                break;
+            case OraGuard.Immediate when !Session.HasTransaction:
                 break;
             case OraGuard.Check when Session.HasTransaction:
                 Session.Execute("SAVEPOINT " + CheckPoint, token);
@@ -98,7 +117,7 @@ internal sealed class OraConnection : DriverConnection
                 throw new InvalidOperationException("A transação não está na situação esperada. O comando não foi enviado.");
         }
 
-        var result = Session.Execute(sql, token);
+        var result = ExecuteUserCommand(sql, token);
         if (OraSession.FirstWord(sql) == "ALTER") ReadSchema(token);
         return result;
     }
@@ -107,11 +126,11 @@ internal sealed class OraConnection : DriverConnection
     public void Restore()
     {
         if (!Session.IsOpen) return;
-        if (Guard == OraGuard.ReadOnly)
+        if (applied == OraGuard.ReadOnly)
         {
             Session.Rollback();
         }
-        else if (Guard == OraGuard.Check && hasCheckPoint)
+        else if (applied == OraGuard.Check && hasCheckPoint)
         {
             Session.Execute("ROLLBACK TO SAVEPOINT " + CheckPoint, CancellationToken.None);
         }
@@ -131,6 +150,36 @@ internal sealed class OraConnection : DriverConnection
     }
 
     public override void Close() => Session.Dispose();
+
+    private static bool IsStructure(string sql)
+    {
+        foreach (var statement in OracleClassifier.Classify(sql))
+        {
+            if (statement.Kind != SqlStatementKind.Permanent) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Espera um pouco se a tabela acabou de ser criada. Só repete leitura, que não muda nada no servidor.</summary>
+    private OraResult ExecuteUserCommand(string sql, CancellationToken token)
+    {
+        const int pause = 300;
+        var watch = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                return Session.Execute(sql, token);
+            }
+            catch (OraException error) when (error.Number == JustCreated && applied == OraGuard.ReadOnly && watch.Elapsed < JustCreatedLimit)
+            {
+                Session.Rollback();
+                token.WaitHandle.WaitOne(pause);
+                Session.Execute(BeginReading, token);
+            }
+        }
+    }
 
     private static OraConnection Open(OraOptions options, string? schema, Action<string> onMessage, CancellationToken token)
     {

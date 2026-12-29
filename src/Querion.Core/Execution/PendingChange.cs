@@ -7,7 +7,7 @@ namespace Querion.Core.Execution;
 
 /// <summary>Alteração já executada e ainda não gravada, à espera do usuário.</summary>
 internal sealed class PendingChange(
-    int? rows, bool isMinimum, string? table, string database, bool mayHaveSaved, long? transactionId, TimeSpan limit)
+    int? rows, bool isMinimum, string? table, string database, bool mayHaveSaved, long? transactionId, TimeSpan limit, string? structure = null)
 {
     private readonly Stopwatch clock = Stopwatch.StartNew();
 
@@ -22,6 +22,9 @@ internal sealed class PendingChange(
 
     /// <summary>Banco alterado. Pode ser mais de um, como em "Vendas e Financeiro".</summary>
     public string Database { get; } = database;
+
+    /// <summary>O que muda na estrutura, como "CREATE TABLE dbo.Pedidos", ou nulo quando só mudam dados.</summary>
+    public string? Structure { get; } = structure;
 
     /// <summary>Uma procedure encerrou a transação do programa: parte pode já estar gravada.</summary>
     public bool MayHaveSaved { get; } = mayHaveSaved;
@@ -77,7 +80,8 @@ internal sealed class ChangeEnding
         {
             case ChangeResult.Saved:
                 var place = change.Table is null ? "" : $" em {change.Table}";
-                Title = change is { Rows: not null, IsMinimum: false }
+                Title = change.Structure is { } structure ? $"Gravado: {structure}"
+                    : change is { Rows: not null, IsMinimum: false }
                     ? $"{change.DescribeRows()} {(change.Rows == 1 ? "gravada" : "gravadas")}{place}"
                     : $"Alteração gravada{place}";
                 Advice = "";

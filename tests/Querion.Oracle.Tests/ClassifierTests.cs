@@ -66,23 +66,7 @@ public sealed class ClassifierTests
     [DataRow("SAVEPOINT x", "SAVEPOINT")]
     [DataRow("SET TRANSACTION READ WRITE", "SET TRANSACTION")]
     [DataRow("SET CONSTRAINTS ALL DEFERRED", "SET CONSTRAINTS")]
-    [DataRow("CREATE TABLE x (a NUMBER)", "CREATE TABLE")]
-    [DataRow("CREATE GLOBAL TEMPORARY TABLE x (a NUMBER)", "CREATE GLOBAL")]
-    [DataRow("CREATE TABLE x AS SELECT * FROM t", "CREATE TABLE")]
-    [DataRow("CREATE OR REPLACE PROCEDURE p IS BEGIN DELETE FROM t; END;", "CREATE OR")]
-    [DataRow("ALTER TABLE x ADD b NUMBER", "ALTER TABLE")]
-    [DataRow("ALTER SYSTEM FLUSH SHARED_POOL", "ALTER SYSTEM")]
-    [DataRow("DROP TABLE x", "DROP TABLE")]
-    [DataRow("TRUNCATE TABLE x", "TRUNCATE TABLE")]
-    [DataRow("FLASHBACK TABLE x TO BEFORE DROP", "FLASHBACK TABLE")]
-    [DataRow("PURGE RECYCLEBIN", "PURGE")]
-    [DataRow("RENAME a TO b", "RENAME")]
-    [DataRow("COMMENT ON TABLE x IS 'y'", "COMMENT")]
-    [DataRow("ANALYZE TABLE x COMPUTE STATISTICS", "ANALYZE")]
-    [DataRow("AUDIT ALL", "AUDIT")]
-    [DataRow("GRANT ALL ON x TO y", "GRANT")]
-    [DataRow("REVOKE ALL ON x FROM y", "REVOKE")]
-    public void Transacao_e_estrutura_sao_bloqueadas(string sql, string command)
+    public void Transacao_e_bloqueada(string sql, string command)
     {
         foreach (var script in new[] { sql, "SELECT 1 FROM dual; " + sql, "UPDATE t SET a = 1 WHERE id = 1;\n" + sql + ";", "BEGIN x; END;\n/\n" + sql })
         {

@@ -92,6 +92,9 @@ internal sealed class SqlServerProvider : IDatabaseProvider
         """,
         token);
 
+    // Sem transação aberta, cada comando já vale por si. NOCOUNT pode ter ficado ligado por um script anterior.
+    public Task PrepareImmediateAsync(DbConnection connection, CancellationToken token) => ExecuteAsync(connection, "SET NOCOUNT OFF", token);
+
     // Todo usuário pode ver a própria sessão em sys.dm_exec_requests, sem permissão especial.
     public Task<TransactionState> ReadTransactionAsync(DbConnection connection, CancellationToken token) => ReadStateAsync(
         connection,
@@ -142,6 +145,9 @@ internal sealed class SqlServerProvider : IDatabaseProvider
             throw new InvalidOperationException("O servidor não confirmou que desfez.");
         }
     }
+
+    public Task<CodeError?> FindCodeErrorAsync(DbConnection connection, CodeReference code, CancellationToken token) =>
+        Task.FromResult<CodeError?>(null);
 
     public DatabaseError Describe(Exception error, string? database) => SqlServerErrors.Describe(error, database);
 

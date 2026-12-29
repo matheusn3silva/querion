@@ -66,7 +66,7 @@ internal sealed class ExplorerView : Panel
     /// <summary>Mostrar as primeiras linhas de uma tabela.</summary>
     public event Action<CatalogItem>? RowsRequested;
 
-    /// <summary>Abrir o código de um item em uma aba.</summary>
+    /// <summary>Abrir em uma aba o código de um item, ou um modelo para criar outro. Nada é executado.</summary>
     public event Action<CatalogItem, string>? CodeRequested;
 
     /// <summary>Escrever um nome no editor.</summary>
@@ -75,6 +75,24 @@ internal sealed class ExplorerView : Panel
     public event Action<DatabaseError>? Failed;
 
     public void FocusTree() => tree.Focus();
+
+    /// <summary>Lê de novo o que está aberto, depois de um script que mudou a estrutura.</summary>
+    public void Reload(IReadOnlyList<string> databases)
+    {
+        if (!databases.SequenceEqual(tree.Nodes.OfType<CatalogNode>().Select(node => node.Item.Name)))
+        {
+            Render(databases);
+            return;
+        }
+
+        foreach (var folder in tree.Nodes.OfType<CatalogNode>().SelectMany(database => database.Nodes.OfType<CatalogNode>()).ToList())
+        {
+            if (folder.Items is null) continue;
+            folder.Items = null;
+            if (folder.IsExpanded) Load(folder);
+            else folder.ShowMessage("Carregando…");
+        }
+    }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
@@ -266,6 +284,7 @@ internal sealed class ExplorerView : Panel
         var item = node.Item;
         if (item.HasRows) Add(string.Format(CultureInfo.CurrentCulture, "Ver as primeiras {0:N0} linhas", DatabaseCatalog.FirstRows), "Enter", () => RowsRequested?.Invoke(item));
         if (item.HasCode) Add("Abrir o código", item.HasRows ? "" : "Enter", () => OpenCode(item));
+        foreach (var template in catalog.Catalog.ListTemplates(item)) Add(template.Title, "", () => CodeRequested?.Invoke(item, template.Text));
         var hasName = item.Kind == CatalogKind.Database || !item.CanExpand || item.HasRows;
         if (hasName)
         {

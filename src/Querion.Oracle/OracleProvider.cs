@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Querion.Core;
 using Querion.Core.Catalog;
 using Querion.Core.Execution;
+using Querion.Core.Sql;
 using Querion.Oracle.Protocol;
 using Querion.Oracle.Sql;
 
@@ -74,6 +75,15 @@ internal sealed class OracleProvider : IDatabaseProvider
         },
         token);
 
+    public Task PrepareImmediateAsync(DbConnection connection, CancellationToken token) => Task.Run(
+        () =>
+        {
+            var open = (OraConnection)connection;
+            if (open.Session.HasTransaction) open.Session.Rollback();
+            open.Guard = OraGuard.Immediate;
+        },
+        token);
+
     /// <remarks>
     /// Uma regra adiada (DEFERRABLE) só seria conferida ao gravar, e o erro apareceria depois da confirmação. Aqui o
     /// servidor confere antes.
@@ -123,7 +133,33 @@ internal sealed class OracleProvider : IDatabaseProvider
         open.Guard = OraGuard.ReadOnly;
     });
 
+    public Task<CodeError?> FindCodeErrorAsync(DbConnection connection, CodeReference code, CancellationToken token) => Task.Run(
+        () =>
+        {
+            var open = (OraConnection)connection;
+            var text = open.Query(
+                $"""
+                SELECT found FROM (
+                  SELECT line || ' ' || SUBSTR(text, 1, 3000) AS found FROM all_errors
+                  WHERE owner = {Quote(code.Schema ?? open.Database)} AND name = {Quote(code.Name)} AND type = {Quote(code.Type)}
+                    AND attribute = 'ERROR'
+                  ORDER BY sequence)
+                WHERE ROWNUM = 1
+                """,
+                token);
+            if (text is null) return null;
+            var separator = text.IndexOf(' ');
+            var line = int.Parse(text.Substring(0, separator), NumberStyles.None, CultureInfo.InvariantCulture);
+
+            // O servidor esperava outra coisa. Muitas vezes é o comando seguinte, que entrou no código por falta da barra.
+            var advice = text.Contains("PLS-00103") ? "Se há outro comando depois deste código, separe os dois com uma linha só com a barra (/)." : "";
+            return new CodeError(Math.Max(line, 1), text.Substring(separator + 1).Trim(), advice);
+        },
+        token);
+
     public DatabaseError Describe(Exception error, string? database) => OracleErrors.Describe(error, database);
+
+    private static string Quote(string text) => $"'{text.Replace("'", "''")}'";
 
     private static TransactionState ReadState(OraConnection connection, CancellationToken token)
     {
