@@ -57,19 +57,6 @@ public sealed class ScriptPlanTests
     }
 
     [TestMethod]
-    [DataRow("DROP TABLE Pedidos", "DROP TABLE", 1)]
-    [DataRow("SELECT 1\nGO\n\nTRUNCATE TABLE Pedidos", "TRUNCATE TABLE", 4)]
-    [DataRow("EXEC x\nGRANT CONTROL ON t TO u", "GRANT", 2)]
-    [DataRow("SELECT * \nINTO Copia FROM Pedidos", "SELECT INTO", 2)]
-    [DataRow("CREATE TABLE #x (a int)\nCREATE TABLE x (a int)", "CREATE TABLE", 2)]
-    public void Estrutura_e_bloqueada(string script, string command, int line)
-    {
-        var plan = TSqlDialect.Instance.CreatePlan(script, 1);
-        StringAssert.StartsWith(plan.Problem!.Title, command + " está bloqueado");
-        Assert.AreEqual(line, plan.Problem.Line);
-    }
-
-    [TestMethod]
     [DataRow("COMMIT")]
     [DataRow("UPDATE Pedidos SET a = 1 WHERE Id = 1 COMMIT")]
     [DataRow("BEGIN TRAN COMMIT COMMIT")]

@@ -6,7 +6,7 @@ Descreve a versão para SQL Server. O que muda está em seções próprias: [Pos
 
 Você está no servidor de um cliente sem SSMS e precisa consultar ou corrigir um dado agora. Copia um `.exe`, abre, conecta e resolve.
 
-**Fora da versão 1.0:** árvore de bancos e tabelas, criação ou alteração de tabelas, backup, plano de execução, edição direto na grade, autocompletar, tema escuro.
+**Fora:** janelas de criação de tabela, de backup e de outras tarefas de administração (tudo isso é feito por comando), plano de execução, edição direto na grade, autocompletar, tema escuro.
 
 ## Tela
 
@@ -42,7 +42,13 @@ O desenho de cada tela está em [telas.md](telas.md).
 | Ctrl+Shift+T | Nova aba com outra conexão |
 | Ctrl+W | Fecha a aba |
 | Ctrl+Tab e Ctrl+Shift+Tab | Próxima aba e aba anterior |
+| F8 | Mostra ou esconde as tabelas |
+| F9 | Mostra ou esconde os scripts salvos |
+| Ctrl+S | Salva o script |
+| Ctrl+E | Exporta o resultado para CSV |
 | Ctrl+C e Ctrl+Shift+C, na grade | Copia as células, sem e com cabeçalho |
+
+O botão **Atalhos** troca essas teclas, menos as da grade, e liga uma tecla a um script salvo. Teclas que o editor ou o Windows já usam são recusadas, e uma tecla nunca fica com duas ações. As trocas valem para os três programas; as teclas de scripts, só para o programa em que foram criadas.
 
 ## Conexão
 
@@ -68,6 +74,27 @@ O desenho de cada tela está em [telas.md](telas.md).
 - `NULL` aparece diferente de texto vazio.
 - Copia células com ou sem cabeçalho e exporta para CSV em UTF-8. A cópia e o arquivo levam o valor inteiro, mesmo quando a grade o mostra encurtado.
 
+## Tabelas
+
+Um painel à esquerda, fechado ao abrir o programa, mostra o que há no servidor.
+
+- Bancos, tabelas, views, procedures, functions, triggers e, onde existem, packages e sequences. Em cada tabela, as colunas, as chaves, os índices e as triggers.
+- Cada pasta só é lida quando o usuário a abre. F5 lê de novo. O filtro procura em tudo que já foi lido.
+- Enter ou dois cliques em uma tabela ou view mostram as primeiras 1.000 linhas. Em uma procedure, function, package ou trigger, abrem o código, sem executar.
+- O código abre pronto para mudar: com `ALTER` no SQL Server e com `CREATE OR REPLACE` nos outros.
+- O menu do botão direito escreve no editor um modelo de tabela, coluna, índice, view, procedure, function, trigger ou banco. Ele não executa nada.
+- Depois de um comando que muda a estrutura, a árvore e a lista de bancos são lidas de novo.
+- O texto do usuário nunca é trocado. Se a aba já tem algo escrito, abre outra com a mesma conexão.
+- A árvore usa uma conexão própria, que só lê e nunca entra na transação do usuário. Todas as abas da mesma conexão usam a mesma árvore.
+- O servidor mostra a cada usuário só o que ele pode ver.
+
+## Scripts salvos
+
+- Ctrl+S salva o texto da aba com um nome. O painel Scripts lista, abre, renomeia e exclui.
+- **Abrir um script só o escreve no editor.** Quem executa é o usuário, com as mesmas regras de confirmação.
+- São arquivos `.sql` comuns, em UTF-8, em uma pasta que o usuário pode trocar, inclusive por uma no pen drive. Cada programa tem a sua pasta.
+- Salvar por cima de outro script pergunta antes.
+
 ## Alterações de dados
 
 | Tipo de comando | Comportamento |
@@ -77,7 +104,7 @@ O desenho de cada tela está em [telas.md](telas.md).
 | `INSERT`, `UPDATE`, `DELETE`, `MERGE` | Executa dentro de transação e pede confirmação |
 | `UPDATE` ou `DELETE` sem `WHERE` | Aviso forte **antes** de executar; depois, o fluxo normal |
 | `EXEC` de procedure | Avisa que não dá para prever o efeito; depois, o fluxo normal |
-| `DROP`, `TRUNCATE`, `ALTER`, `CREATE`, `GRANT` e semelhantes | Bloqueado na versão 1.0, exceto em tabela temporária (`#nome`) |
+| `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `GRANT` e semelhantes | Veja [Estrutura](#estrutura) |
 | Qualquer comando que só atinge tabela temporária | Executa direto: não é dado do cliente |
 | Não reconhecido | Tratado como `EXEC` |
 
@@ -108,6 +135,26 @@ Para a confirmação dizer a verdade:
 
 Uma procedure com `COMMIT` próprio pode gravar antes da confirmação. O aviso de `EXEC` precisa dizer isso. Se a transação do programa não existir mais no fim da execução, mostre que os dados podem já ter sido gravados, em vez da faixa de confirmação.
 
+### Estrutura
+
+Criar, mudar ou apagar tabelas, índices, views, procedures, functions, triggers, permissões e bancos. O que decide o caminho é se o servidor consegue desfazer.
+
+| Tipo de comando | Comportamento |
+|---|---|
+| O servidor consegue desfazer | O fluxo de confirmação normal. A faixa diz o que foi feito: "**CREATE TABLE dbo.Pedidos** em **Vendas** (Cliente A)" |
+| Consegue desfazer, mas apaga dados: `DROP TABLE`, `TRUNCATE`, apagar coluna | Aviso forte **antes**; depois, o fluxo normal |
+| Não consegue desfazer: `CREATE`, `ALTER` e `DROP DATABASE`, `BACKUP`, `RESTORE`, `KILL`, `DBCC`, `sp_configure` | Aviso **antes**, dizendo que não há volta. Depois de autorizado, vale na hora, sem faixa |
+| Não consegue desfazer e apaga dados: `DROP DATABASE`, `RESTORE DATABASE` | O mesmo aviso, e o botão só libera quando o usuário escreve o nome do que vai apagar |
+| `SHUTDOWN` | Bloqueado |
+
+- **O que não tem volta não se mistura.** Um script com `BACKUP` e `DELETE`, por exemplo, é recusado inteiro: um vale na hora, e o outro espera a confirmação.
+- Com alteração pendente, nenhum comando de estrutura roda.
+- Se o servidor recusar um comando por causa da transação, nada é gravado, e a tela oferece **Executar sem poder desfazer**. Esse botão mostra o aviso, como os outros.
+- Uma procedure, function, view ou trigger ocupa o lote inteiro. O que está escrito dentro dela não roda na criação e não gera aviso.
+- Se o código novo tiver um erro, a mensagem aponta a linha do editor.
+- Antes de um comando em um banco inteiro, a árvore fecha a conexão dela: um banco com alguém conectado não pode ser apagado.
+- Cancelar um comando sem volta não garante que nada mudou, e a mensagem diz isso.
+
 > Esse filtro evita **acidentes**. Ele não é barreira contra quem quer burlar: uma procedure pode apagar qualquer coisa. A proteção de verdade é a permissão do usuário no banco.
 
 ## O que muda no PostgreSQL
@@ -123,7 +170,9 @@ As telas, os atalhos, as abas e o fluxo de confirmação são os mesmos.
 | `SELECT` que altera dados | O servidor recusa. A tela explica e oferece **Executar com confirmação** |
 | `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` | Sempre bloqueados: quem abre e grava é o programa |
 | `CALL`, `DO` e `EXECUTE` | Avisa que não dá para prever o efeito; depois, o fluxo normal. Uma procedure com `COMMIT` dá erro e nada é gravado |
-| Tabela temporária, `SELECT INTO` e `COPY` | Bloqueados |
+| Estrutura | Dá para desfazer, com a faixa. Sem volta: banco inteiro, `VACUUM`, `ALTER SYSTEM`, `TABLESPACE` e índice com `CONCURRENTLY` |
+| Tabela temporária | Fluxo normal. Se a conexão cair, o próximo script é recusado, porque a tabela sumiu |
+| `COPY` e `LOAD` | Bloqueados |
 | `SET search_path` | Executa direto. Se a conexão cair, o próximo script é recusado, porque o esquema escolhido se perdeu |
 | Outros `SET` | Aviso e fluxo normal |
 | Comandos do `psql`, como `\d` | Recusados, com explicação |
@@ -140,9 +189,11 @@ Vale o que está acima para o PostgreSQL sobre `SELECT` que altera dados, comand
 | Servidor | Aceita porta, como `servidor-exemplo:1521`. Sem ela, usa 1521. Com `tcps://` antes do nome, usa TCPS, na porta 2484 |
 | Serviço | Obrigatório, no campo próprio ou depois da barra, como `servidor-exemplo:1521/ORCL` |
 | Criptografia | Pedida sempre. Se o servidor recusar ou se ela for fraca, avisa, com **Cancelar** (padrão) e **Conectar mesmo assim**. No TCPS, valida o certificado. A senha nunca vai aberta |
-| Lista de bancos | Mostra os esquemas. Escolher um muda onde o servidor procura as tabelas |
+| Lista de bancos e árvore de tabelas | Mostram os esquemas. Escolher um muda onde o servidor procura as tabelas |
 | Separação dos comandos | Ponto e vírgula. Um bloco de PL/SQL só termina em uma linha com `/` ou no fim do script |
 | Bloco `BEGIN ... END` e `CALL` | Avisa que não dá para prever o efeito; depois, o fluxo normal. Um `COMMIT` ou comando de estrutura escrito no bloco é bloqueado |
+| Estrutura | **Nada tem volta:** o Oracle grava cada comando na hora. O aviso vem sempre antes. `DROP TABLE`, `DROP USER`, `TRUNCATE`, `PURGE` e apagar coluna pedem o nome por escrito |
+| Procedure, function, package e trigger | O código vai até uma linha com `/`. O servidor o guarda mesmo com erro, então o programa pergunta a ele e mostra o erro e a linha |
 | Procedure com `COMMIT` | O servidor recusa e nada é gravado |
 | `ALTER SESSION` | Só `CURRENT_SCHEMA` e as opções `NLS_*`, uma por comando. As outras são bloqueadas |
 | Faixa de confirmação | Diz o esquema da tabela alterada. Se ela for de outro banco, diz o nome do link |
@@ -158,6 +209,6 @@ Vale o que está acima para o PostgreSQL sobre `SELECT` que altera dados, comand
 | Cancelar consulta longa | Tela livre em até 1 segundo |
 | 5 abas com 3 usuários diferentes | Sem mistura de conexão |
 | Rodar sem administrador | Sim |
-| Arquivos deixados no computador | Só as conexões que o usuário mandou salvar |
+| Arquivos deixados no computador | Só o que o usuário mandou salvar: conexões, scripts e atalhos |
 
 As metas de tempo e memória são ponto de partida. Meça na fase 1 e ajuste com o dono se alguma não for realista.

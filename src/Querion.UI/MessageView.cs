@@ -10,7 +10,7 @@ internal sealed class MessageView : Panel
     private readonly Label title = new() { AutoSize = true, Font = Theme.Fonts.Title };
     private readonly Label advice = new() { AutoSize = true, Font = Theme.Fonts.Interface };
     private readonly FlatButton goToLine = new("");
-    private readonly FlatButton runAsChange = new("Executar com confirmação") { Visible = false };
+    private readonly FlatButton retry = new("") { Visible = false };
     private readonly Label caption = new() { AutoSize = true, Font = Theme.Fonts.Interface, ForeColor = Theme.MutedText };
     private readonly TextBox body = new()
     {
@@ -25,7 +25,6 @@ internal sealed class MessageView : Panel
 
     private int line;
     private bool hasSeparator;
-    private bool hasOffer;
 
     public MessageView()
     {
@@ -34,16 +33,16 @@ internal sealed class MessageView : Panel
         ForeColor = Theme.Text;
         ResizeRedraw = true;
         goToLine.Click += (_, _) => LineRequested?.Invoke(line);
-        runAsChange.Click += (_, _) => ChangeRequested?.Invoke();
-        Controls.AddRange([title, advice, runAsChange, goToLine, caption, body]);
+        retry.Click += (_, _) => RetryRequested?.Invoke();
+        Controls.AddRange([title, advice, retry, goToLine, caption, body]);
         Render("", "", "");
     }
 
     /// <summary>O usuário quer ver a linha do editor.</summary>
     public event Action<int>? LineRequested;
 
-    /// <summary>O usuário quer executar, com confirmação, a consulta que altera dados.</summary>
-    public event Action? ChangeRequested;
+    /// <summary>O usuário quer executar de novo, da forma que o botão oferece.</summary>
+    public event Action? RetryRequested;
 
     public string Title => title.Text;
 
@@ -56,13 +55,13 @@ internal sealed class MessageView : Panel
     /// <summary>Mostra um problema ou um resumo.</summary>
     /// <param name="text">Texto original do banco ou mensagens da execução.</param>
     /// <param name="errorLine">Linha do editor, ou nulo quando não se sabe.</param>
-    /// <param name="offersChange">Mostra o botão que executa de novo, com confirmação.</param>
+    /// <param name="offer">Texto do botão que executa de novo, de outra forma. Vazio não mostra o botão.</param>
     public void Render(
-        string titleText, string adviceText, string text, bool isProblem = false, int? errorLine = null, string captionText = "", bool offersChange = false)
+        string titleText, string adviceText, string text, bool isProblem = false, int? errorLine = null, string captionText = "", string offer = "")
     {
         if (text.Length == 0) captionText = "";
-        hasOffer = offersChange;
-        runAsChange.Visible = offersChange;
+        retry.Text = offer;
+        retry.Visible = offer.Length > 0;
         title.Text = titleText;
         title.ForeColor = isProblem ? Theme.Danger : Theme.Text;
         title.Visible = titleText.Length > 0;
@@ -93,7 +92,7 @@ internal sealed class MessageView : Panel
         title.MaximumSize = advice.MaximumSize = new Size(width, 0);
         Place(title, Dpi.Px(6), -Dpi.Px(3));
         Place(advice, Dpi.Px(12), -Dpi.Px(3));
-        Place(runAsChange, Dpi.Px(10), 0);
+        Place(retry, Dpi.Px(10), 0);
         Place(goToLine, Dpi.Px(18), 0);
         if (hasSeparator) y += Dpi.Px(12);
         Place(caption, Dpi.Px(6), -Dpi.Px(3));
@@ -123,5 +122,5 @@ internal sealed class MessageView : Panel
 
     /// <summary>Control.Visible diz falso quando a página inteira está escondida; aqui vale só o conteúdo.</summary>
     private bool IsShown(Control control) =>
-        control == goToLine ? line > 0 : control == runAsChange ? hasOffer : control.Text.Length > 0;
+        control == goToLine ? line > 0 : control.Text.Length > 0;
 }

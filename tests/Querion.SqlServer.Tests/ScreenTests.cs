@@ -118,15 +118,15 @@ public sealed class ScreenTests
     }
 
     [TestMethod]
-    public void Bloqueia_estrutura_e_leva_ate_a_linha()
+    public void Bloqueia_o_que_nunca_roda_e_leva_ate_a_linha()
     {
         ScreenTest.Run(database, async screen =>
         {
             await screen.ConnectAsync("servidor-exemplo");
-            await screen.ExecuteAsync("SELECT 1\r\nDROP TABLE Pedidos");
+            await screen.ExecuteAsync("SELECT 1\r\nSHUTDOWN");
             await screen.CaptureAsync("5-comando-bloqueado");
 
-            Assert.AreEqual("DROP TABLE está bloqueado no Querion", screen.Messages.Title);
+            Assert.AreEqual("SHUTDOWN está bloqueado no Querion", screen.Messages.Title);
             Assert.AreEqual(2, screen.Editor.ErrorLine);
             Assert.AreEqual("Não executado", screen.Footer.Status);
             Assert.IsEmpty(database.Sent);
@@ -134,7 +134,7 @@ public sealed class ScreenTests
             screen.Button("Ir para a linha 2").PerformClick();
             Assert.AreSame(screen.Editor, screen.Focused);
             screen.Type("X");
-            Assert.AreEqual("SELECT 1\r\nXDROP TABLE Pedidos", screen.Editor.Text);
+            Assert.AreEqual("SELECT 1\r\nXSHUTDOWN", screen.Editor.Text);
             Assert.IsNull(screen.Editor.ErrorLine);
         });
     }

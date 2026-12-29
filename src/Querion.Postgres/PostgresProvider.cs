@@ -4,7 +4,9 @@ using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Querion.Core;
+using Querion.Core.Catalog;
 using Querion.Core.Execution;
+using Querion.Core.Sql;
 using Querion.Postgres.Protocol;
 using Querion.Postgres.Sql;
 
@@ -14,6 +16,8 @@ internal sealed class PostgresProvider : IDatabaseProvider
 {
     public DatabaseProduct Product { get; } = new(
         "PostgreSQL", PostgresDialect.Instance, "conexoes-postgresql.json", acceptsWindowsAccount: false, "servidor ou servidor:porta");
+
+    public DatabaseCatalog Catalog { get; } = new PostgresCatalog();
 
     public async Task<DbConnection> OpenAsync(
         ConnectionSettings settings, string? database, Action<string> onMessage, CancellationToken token) =>
@@ -46,6 +50,13 @@ internal sealed class PostgresProvider : IDatabaseProvider
         await session.ExecuteAsync("BEGIN", token).ConfigureAwait(false);
         session.Guard = PgGuard.Change;
         return Describe(session);
+    }
+
+    public Task PrepareImmediateAsync(DbConnection connection, CancellationToken token)
+    {
+        var session = ((PgConnection)connection).Session;
+        session.Guard = PgGuard.Immediate;
+        return session.UseStandardTextsAsync(token);
     }
 
     /// <remarks>
@@ -92,6 +103,9 @@ internal sealed class PostgresProvider : IDatabaseProvider
         if (session.HasTransaction) throw new InvalidOperationException("O servidor não confirmou que desfez.");
         session.Guard = PgGuard.ReadOnly;
     }
+
+    public Task<CodeError?> FindCodeErrorAsync(DbConnection connection, CodeReference code, CancellationToken token) =>
+        Task.FromResult<CodeError?>(null);
 
     public DatabaseError Describe(Exception error, string? database) => PostgresErrors.Describe(error, database);
 

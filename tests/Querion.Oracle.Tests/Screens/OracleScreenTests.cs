@@ -46,9 +46,21 @@ public sealed class OracleScreenTests
                 await screen.CaptureAsync(Name("ora-5-erro", zoom));
                 Assert.AreEqual("A coluna “NOME_ERRADO” não existe", screen.Messages.Title);
 
-                await screen.ExecuteAsync("TRUNCATE TABLE " + Table);
-                await screen.CaptureAsync(Name("ora-6-bloqueado", zoom));
-                Assert.AreEqual("TRUNCATE TABLE está bloqueado no Querion", screen.Messages.Title);
+                screen.Editor.Text = "TRUNCATE TABLE " + Table;
+                screen.Post(() => screen.Button("Executar").PerformClick());
+                await ScreenTest.WaitAsync(() => ScreenTest.Dialog is { Visible: true });
+                Assert.IsFalse(ScreenTest.FindIn<Button>(ScreenTest.Dialog!, "Executar sem poder desfazer").Enabled);
+                await screen.AnswerAsync("Voltar ao editor", Name("ora-6-sem-volta", zoom));
+                await ScreenTest.WaitAsync(() => screen.Button("Executar").Enabled);
+                Assert.AreEqual("4", CountPaid());
+
+                await screen.ExecuteAndAnswerAsync(
+                    $"CREATE OR REPLACE PROCEDURE querion_com_erro IS\r\nBEGIN\r\n  UPDATE {Table} SET nome_errado = 1;\r\nEND;\r\n/", "Executar sem poder desfazer");
+                await screen.CaptureAsync(Name("ora-10-codigo-com-erro", zoom));
+                Assert.AreEqual("O código de QUERION_COM_ERRO tem um erro", screen.Messages.Title);
+                Assert.AreEqual(3, screen.Editor.ErrorLine);
+                await screen.ExecuteAndAnswerAsync("DROP PROCEDURE querion_com_erro;", "Executar sem poder desfazer");
+                Assert.AreEqual("Executado: DROP PROCEDURE querion_com_erro", screen.Messages.Title);
 
                 await screen.ExecuteAsync($"UPDATE {Table} SET pago = 'S' WHERE id <= 12");
                 await screen.CaptureAsync(Name("ora-7-confirmar", zoom));

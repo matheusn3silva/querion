@@ -9,6 +9,9 @@ internal sealed class DatabaseProduct(
     /// <summary>Nome do banco, como em "Querion para SQL Server".</summary>
     public string Name { get; } = name;
 
+    /// <summary>O mesmo nome, para pastas e arquivos: "sqlserver".</summary>
+    public string Key { get; } = name.Replace(" ", "").ToLowerInvariant();
+
     public SqlDialect Dialect { get; } = dialect;
 
     /// <summary>Arquivo das conexões salvas. Cada executável tem o seu, porque um não abre o banco do outro.</summary>

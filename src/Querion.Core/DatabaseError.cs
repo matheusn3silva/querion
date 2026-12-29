@@ -12,11 +12,14 @@ internal enum DatabaseErrorKind
 
     /// <summary>Uma consulta tentou alterar dados, e o servidor recusou.</summary>
     NeedsWriting,
+
+    /// <summary>O servidor só executa o comando fora de uma transação, sem como desfazer.</summary>
+    RefusesTransaction,
 }
 
 /// <summary>Um erro em três partes: o que houve, o que fazer e o texto original do banco.</summary>
 internal sealed class DatabaseError(
-    string title, string advice, string original, int? line = null, DatabaseErrorKind kind = DatabaseErrorKind.Other)
+    string title, string advice, string original, int? line = null, DatabaseErrorKind kind = DatabaseErrorKind.Other, string? codeName = null)
 {
     public string Title { get; } = title;
 
@@ -28,4 +31,7 @@ internal sealed class DatabaseError(
     public int? Line { get; } = line;
 
     public DatabaseErrorKind Kind { get; } = kind;
+
+    /// <summary>Procedure, função, trigger ou view em que a linha está, ou nulo se ela é do próprio comando.</summary>
+    public string? CodeName { get; } = codeName;
 }

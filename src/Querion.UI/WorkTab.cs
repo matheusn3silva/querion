@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Querion.Core;
+using Querion.Core.Catalog;
 using Querion.Core.Profiles;
 
 namespace Querion.UI;
@@ -24,6 +25,12 @@ internal sealed class WorkTab : Panel, ITabInfo
     /// <summary>Mudou o título, a cor ou o conteúdo.</summary>
     public event Action<WorkTab>? Changed;
 
+    /// <summary>Um script mudou o que existe no banco.</summary>
+    public event Action<WorkTab>? StructureChanged;
+
+    /// <summary>Um botão da consulta pediu uma ação da janela. O texto é um código de <see cref="ShortcutMap"/>.</summary>
+    public event Action<string>? ActionRequested;
+
     /// <summary>Distingue abas com a mesma conexão: 1 não aparece, 2 vira "(2)".</summary>
     public int Number { get; set; } = 1;
 
@@ -38,6 +45,9 @@ internal sealed class WorkTab : Panel, ITabInfo
     public ConnectionView? Connection { get; private set; }
 
     public QueryView? Query { get; private set; }
+
+    /// <summary>Conexão da árvore de tabelas, ou nulo se a aba ainda não conectou.</summary>
+    public CatalogSession? Catalog => opened?.Catalog;
 
     public void ShowConnection(IDatabaseProvider provider, ConnectionStore store, IPasswordProtector protector)
     {
@@ -55,6 +65,8 @@ internal sealed class WorkTab : Panel, ITabInfo
         baseTitle = $"{connection.Name} · {connection.Session.Settings.User ?? "Windows"}";
         Query = new QueryView(connection);
         Query.PendingChanged += () => Changed?.Invoke(this);
+        Query.StructureChanged += () => StructureChanged?.Invoke(this);
+        Query.ActionRequested += action => ActionRequested?.Invoke(action);
 
         SuspendLayout();
         Controls.Add(Query);
@@ -69,8 +81,10 @@ internal sealed class WorkTab : Panel, ITabInfo
     }
 
     /// <summary>A mesma conexão para outra aba, que só conecta quando executar algo.</summary>
-    public OpenedConnection? CloneConnection() =>
-        opened is null || Query is null ? null : new OpenedConnection(Query.Session.Clone(), opened.Name, opened.Color, null);
+    /// <param name="database">Banco em que a aba nova começa, ou nulo para o desta.</param>
+    public OpenedConnection? CloneConnection(string? database = null) => opened is null || Query is null
+        ? null
+        : new OpenedConnection(Query.Session.Clone(database), opened.Name, opened.Color, null, opened.Catalog);
 
     /// <returns>Falso se a aba deve continuar aberta.</returns>
     public Task<bool> PrepareToCloseAsync() => Query?.PrepareToCloseAsync(Title) ?? Task.FromResult(true);

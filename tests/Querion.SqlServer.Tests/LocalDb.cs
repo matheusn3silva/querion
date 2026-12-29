@@ -10,10 +10,18 @@ internal static class LocalDb
 {
     public const string Server = @"(localdb)\MSSQLLocalDB";
 
+    public static bool IsInstalled
+    {
+        get
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Microsoft SQL Server Local DB\Installed Versions");
+            return key is not null;
+        }
+    }
+
     public static void Require()
     {
-        using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Microsoft SQL Server Local DB\Installed Versions");
-        if (key is not null) return;
+        if (IsInstalled) return;
 
         // No GitHub, a falta do LocalDB não pode passar despercebida.
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true") Assert.Fail("O LocalDB não está instalado.");

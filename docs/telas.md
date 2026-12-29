@@ -1,6 +1,6 @@
 # Telas do Querion
 
-Referência visual da versão 1.0. As imagens estão em `docs/telas/`, em 1120 × 700 pixels, com zoom de 100%.
+Referência visual. As imagens são da versão 1.0 e estão em `docs/telas/`, em 1120 × 700 pixels, com zoom de 100%.
 
 Vale a intenção, não o pixel: use controles do Windows Forms, sem imitar sombra ou canto arredondado. Se algo aqui contrariar `docs/especificacao.md`, pare e pergunte ao dono.
 
@@ -18,7 +18,7 @@ Vale a intenção, não o pixel: use controles do Windows Forms, sem imitar somb
 | `08-confirmar-ou-desfazer.png` | Alteração feita e ainda não gravada, com contagem | 3 |
 | `08b-conferir-com-select.png` | `SELECT` na mesma aba, para ver as linhas antes de confirmar | 3 |
 | `09-update-sem-where.png` | Aviso antes de executar. `DELETE` e `EXEC` usam o mesmo formato | 3 |
-| `10-comando-bloqueado.png` | Comando de estrutura recusado | 3 |
+| `10-comando-bloqueado.png` | Comando recusado. Desde os comandos de estrutura, só `SHUTDOWN` e semelhantes chegam aqui | 3 |
 | `11-fechar-com-pendencia.png` | Fechar aba, ou o programa, com alteração pendente | 3 |
 
 ## Estrutura da janela
@@ -37,6 +37,8 @@ De cima para baixo, em pixels a 100%:
 
 - **A tela de conexão vive dentro de uma aba**, chamada "Nova conexão". Ao conectar, a mesma aba vira consulta. O botão "Trocar conexão" deixa de existir.
 - O nome da aba é `conexão · usuário`. Da segunda em diante, com a mesma conexão, recebe `(2)`, `(3)`.
+- O painel de tabelas e scripts fica à esquerda, entre as abas e o rodapé, com 280 de largura, ajustável. Ele só aparece em aba conectada, com o traço da cor da conexão em cima.
+- Na barra de comandos, os botões Tabelas, Scripts e Atalhos ficam à direita. Em janela estreita, somem um a um; as teclas continuam funcionando.
 - O botão **+** abre uma aba "Nova conexão". Quando as abas não couberem na largura, role a faixa; não quebre em duas linhas.
 
 ## Cor de cada conexão
@@ -73,6 +75,7 @@ Vermelho fica fora da lista de propósito: ele significa perigo. A cor nunca é 
 ## Regras de comportamento
 
 - **Em aviso, o botão azul é sempre o caminho seguro.** Ele já vem com o foco. Nas janelas de aviso, Enter e Esc levam a ele. Na faixa de confirmação, só Enter com o foco no botão: Esc continua sendo parar a execução. O caminho arriscado tem só contorno, vermelho quando atinge a tabela inteira.
+- **No aviso de algo sem volta que apaga dados,** há um campo para escrever o nome. O foco começa nele, o botão vermelho fica desligado até o nome conferir, e Enter volta ao editor enquanto isso.
 - O botão diz o que faz, com o número: "Confirmar 12 linhas", e não "OK".
 - Com alteração pendente, o botão vira **Executar SELECT**, **Banco** fica travado, e a aba mostra "pendente", mesmo quando não é a ativa.
 - A contagem continua se o usuário trocar de aba. Ao zerar, desfaz e avisa em Mensagens.

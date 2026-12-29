@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Querion.Core;
+using Querion.Core.Catalog;
 using Querion.Core.Profiles;
 
 namespace Querion.UI;
@@ -16,6 +19,15 @@ internal sealed class MainForm : Form
     private readonly IDatabaseProvider provider;
     private readonly ConnectionStore store;
     private readonly IPasswordProtector protector;
+    private readonly Preferences preferences;
+    private readonly ShortcutMap shortcuts;
+    private readonly ScriptsView scripts;
+    private readonly SidePanel side;
+    private readonly Splitter splitter = new() { BackColor = Theme.FieldBorder, Dock = DockStyle.Left, Visible = false, Width = Dpi.Px(3) };
+
+    /// <summary>Uma árvore por conexão, a mesma em todas as abas dela.</summary>
+    private readonly Dictionary<CatalogSession, ExplorerView> explorers = [];
+
     private readonly TabStrip strip = new();
     private readonly Panel body = new() { Dock = DockStyle.Fill };
     private readonly List<WorkTab> tabs = [];
@@ -23,8 +35,15 @@ internal sealed class MainForm : Form
     private WorkTab active;
     private bool isClosing;
 
-    public MainForm(IDatabaseProvider provider, ConnectionStore store, IPasswordProtector protector)
+    /// <summary>O usuário quer o painel aberto. Ele só aparece em abas conectadas.</summary>
+    private bool wantsSide;
+
+    public MainForm(IDatabaseProvider provider, ConnectionStore store, IPasswordProtector protector, Preferences preferences)
     {
+        this.preferences = preferences;
+        shortcuts = new ShortcutMap(preferences, provider.Product.Key);
+        scripts = new ScriptsView(preferences, shortcuts, provider.Product.Key);
+        side = new SidePanel(scripts) { Visible = false };
         this.provider = provider;
         this.store = store;
         this.protector = protector;
@@ -47,10 +66,25 @@ internal sealed class MainForm : Form
         strip.Selecting += index => Activate(tabs[index]);
         strip.Closing += index => CloseTab(tabs[index]);
         strip.Adding += AddConnectionTab;
-        idleCheck.Tick += (_, _) => tabs.ForEach(tab => tab.Query?.Session.CloseIfIdle(IdleLimit));
+        idleCheck.Tick += (_, _) =>
+        {
+            tabs.ForEach(tab => tab.Query?.Session.CloseIfIdle(IdleLimit));
+            foreach (var catalog in explorers.Keys) catalog.CloseIfIdle(IdleLimit);
+        };
         idleCheck.Start();
+        splitter.MinExtra = Dpi.Px(320);
+        splitter.MinSize = Dpi.Px(180);
+        side.PageChanged += RefreshSide;
+        side.CloseRequested += () => ToggleSide(side.Page);
+        scripts.OpenRequested += name => _ = OpenScriptAsync(name);
+        scripts.InsertRequested += name => _ = InsertScriptAsync(name);
+        scripts.SaveRequested += () => _ = SaveScriptAsync(asksName: true);
+        scripts.ShortcutsRequested += ConfigureShortcuts;
+        scripts.Failed += error => active?.Query?.ShowProblem(error);
 
         Controls.Add(body);
+        Controls.Add(splitter);
+        Controls.Add(side);
         Controls.Add(strip);
         active = CreateTab();
         active.ShowConnection(provider, store, protector);
@@ -77,39 +111,201 @@ internal sealed class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        switch (keyData)
-        {
-            case Keys.Control | Keys.T:
-                AddSameConnectionTab();
-                return true;
-            case Keys.Control | Keys.Shift | Keys.T:
-                AddConnectionTab();
-                return true;
-            case Keys.Control | Keys.W:
-            case Keys.Control | Keys.F4:
-                CloseTab(active);
-                return true;
-            case Keys.Control | Keys.Tab:
-                ActivateNext(1);
-                return true;
-            case Keys.Control | Keys.Shift | Keys.Tab:
-                ActivateNext(-1);
-                return true;
-            default:
-                return base.ProcessCmdKey(ref msg, keyData);
-        }
+        var action = keyData == (Keys.Control | Keys.F4) ? ShortcutMap.CloseTab : shortcuts.Find(keyData);
+        return (action is not null && Perform(action)) || base.ProcessCmdKey(ref msg, keyData);
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) idleCheck.Dispose();
+        if (disposing)
+        {
+            idleCheck.Dispose();
+            foreach (var catalog in explorers.Keys) catalog.Dispose();
+        }
+
         base.Dispose(disposing);
+    }
+
+    /// <summary>Faz o que um atalho ou um botão pediu.</summary>
+    /// <returns>Falso se a ação não se aplica agora.</returns>
+    private bool Perform(string action)
+    {
+        switch (action)
+        {
+            case ShortcutMap.SameTab:
+                AddSameConnectionTab();
+                return true;
+            case ShortcutMap.NewTab:
+                AddConnectionTab();
+                return true;
+            case ShortcutMap.CloseTab:
+                CloseTab(active);
+                return true;
+            case ShortcutMap.NextTab:
+                ActivateNext(1);
+                return true;
+            case ShortcutMap.PreviousTab:
+                ActivateNext(-1);
+                return true;
+            case ShortcutMap.Shortcuts:
+                ConfigureShortcuts();
+                return true;
+        }
+
+        if (active.Query is not { } query) return false;
+        switch (action)
+        {
+            case ShortcutMap.Tables:
+                ToggleSide(SidePanel.TablesPage);
+                return true;
+            case ShortcutMap.Scripts:
+                ToggleSide(SidePanel.ScriptsPage);
+                return true;
+            case ShortcutMap.SaveScript:
+                _ = SaveScriptAsync(asksName: false);
+                return true;
+            default:
+                if (shortcuts.ScriptOf(action) is not { } script) return query.Perform(action);
+                _ = OpenScriptAsync(script);
+                return true;
+        }
+    }
+
+    private async void ConfigureShortcuts()
+    {
+        await scripts.ReloadAsync();
+        if (IsDisposed) return;
+        using var dialog = new ShortcutsDialog(shortcuts, scripts.Names);
+        dialog.ShowDialog(this);
+    }
+
+    private void ToggleSide(int page)
+    {
+        wantsSide = !side.Visible || side.Page != page;
+        if (side.Page == page) RefreshSide();
+        else side.Page = page;
+        if (side.Visible) side.FocusContent();
+        else active.FocusContent();
+    }
+
+    /// <summary>Mostra o painel com a árvore da conexão da aba atual, criada na primeira vez.</summary>
+    private void RefreshSide()
+    {
+        var isVisible = wantsSide && active.Query is not null;
+        if (isVisible && side.Page == SidePanel.TablesPage) side.ShowExplorer(FindExplorer(), active.TabColor);
+        else if (isVisible) side.ShowExplorer(null, active.TabColor);
+        if (isVisible && side.Page == SidePanel.ScriptsPage) _ = scripts.ReloadAsync();
+        if (side.Visible == isVisible) return;
+        side.Visible = splitter.Visible = isVisible;
+    }
+
+    private ExplorerView FindExplorer()
+    {
+        var catalog = active.Catalog!;
+        if (explorers.TryGetValue(catalog, out var existing)) return existing;
+
+        var session = active.Query!.Session;
+        var explorer = new ExplorerView(catalog, session.Databases, session.Database);
+        explorer.RowsRequested += item => OpenText(catalog.Catalog.WriteFirstRows(item), null, item.Database, isDisposable: true)?.Perform(ShortcutMap.Run);
+        explorer.CodeRequested += (item, code) => OpenText(code, null, item.Database);
+        explorer.NameRequested += name => active.Query?.WriteAtCursor(name);
+        explorer.Failed += error => active.Query?.ShowProblem(error);
+        explorers.Add(catalog, explorer);
+        return explorer;
+    }
+
+    /// <summary>Põe um texto no editor da aba atual ou, se ela já tem algo, em uma aba nova da mesma conexão.</summary>
+    /// <param name="database">Banco em que o texto deve rodar, ou nulo para o da aba.</param>
+    private QueryView? OpenText(string text, string? scriptName, string? database, bool isDisposable = false)
+    {
+        if (active.Query is not { } query) return null;
+        if (!query.IsFree || (database is not null && database != query.Session.Database))
+        {
+            var tab = CreateTab();
+            var connection = active.CloneConnection(database)!;
+            tab.ShowQuery(connection);
+            Activate(tab);
+            query = tab.Query!;
+        }
+
+        query.ShowScript(text, scriptName, isDisposable);
+        return query;
+    }
+
+    private async Task OpenScriptAsync(string name)
+    {
+        if (await ReadScriptAsync(name) is { } text) OpenText(text, name, null);
+    }
+
+    private async Task InsertScriptAsync(string name)
+    {
+        if (await ReadScriptAsync(name) is { } text) active.Query?.WriteAtCursor(text);
+    }
+
+    private async Task<string?> ReadScriptAsync(string name)
+    {
+        var folder = scripts.Folder;
+        try
+        {
+            var text = await Task.Run(() => folder.Read(name));
+            return IsDisposed ? null : text;
+        }
+        catch (Exception reason) when (reason is IOException or UnauthorizedAccessException)
+        {
+            if (!IsDisposed) active.Query?.ShowProblem(ScriptsView.Describe($"Não foi possível abrir o script {name}", reason));
+            return null;
+        }
+    }
+
+    /// <param name="asksName">Pergunta o nome mesmo que o texto tenha vindo de um script salvo.</param>
+    private async Task SaveScriptAsync(bool asksName)
+    {
+        if (active.Query is not { } query) return;
+        var folder = scripts.Folder;
+        var name = query.ScriptName;
+        if (asksName || name is null)
+        {
+            const string note = "O arquivo .sql fica na pasta dos scripts. O caminho aparece no painel Scripts.";
+            name = NameDialog.Ask(this, "Salvar o script", name ?? "", note, "Salvar", ScriptFolder.FindProblem);
+            if (name is null) return;
+        }
+
+        var text = query.ScriptText;
+        try
+        {
+            var isOther = !string.Equals(name, query.ScriptName, StringComparison.OrdinalIgnoreCase);
+            if (isOther && await Task.Run(() => folder.Exists(name)) && !AskToReplace(name)) return;
+            await Task.Run(() => folder.Save(name, text));
+            if (IsDisposed) return;
+            if (!query.IsDisposed) query.MarkSaved(name);
+            await scripts.ReloadAsync();
+        }
+        catch (Exception reason) when (reason is IOException or UnauthorizedAccessException)
+        {
+            if (!IsDisposed) query.ShowProblem(ScriptsView.Describe("Não foi possível salvar o script", reason));
+        }
+    }
+
+    private bool AskToReplace(string name)
+    {
+        using var dialog = new WarningDialog(
+            "Já existe um script com esse nome",
+            $"Salvar agora troca o conteúdo de **{name}** pelo texto desta aba.",
+            "",
+            new FlatButton("Manter o que existe", ButtonKind.Primary) { DialogResult = DialogResult.Cancel },
+            new FlatButton("Trocar") { DialogResult = DialogResult.Yes });
+        return dialog.ShowDialog(this) == DialogResult.Yes;
     }
 
     private WorkTab CreateTab()
     {
         var tab = new WorkTab();
         tab.Changed += OnTabChanged;
+        tab.ActionRequested += action => Perform(action);
+        tab.StructureChanged += changed =>
+        {
+            if (changed.Catalog is { } catalog && explorers.TryGetValue(catalog, out var explorer)) explorer.Reload(changed.Query!.Session.Databases);
+        };
         tabs.Add(tab);
         body.Controls.Add(tab);
         return tab;
@@ -143,6 +339,7 @@ internal sealed class MainForm : Form
         tab.BringToFront();
         if (previous != tab) previous.Visible = false;
         RefreshTabs();
+        RefreshSide();
         if (Visible) tab.FocusContent();
     }
 
@@ -183,14 +380,24 @@ internal sealed class MainForm : Form
         if (tabs.Count == 0) AddConnectionTab();
         else if (tab == active) Activate(tabs[Math.Min(index, tabs.Count - 1)]);
 
+        var catalog = tab.Catalog;
         tab.Dispose();
         RefreshTabs();
+        if (catalog is null || tabs.Exists(other => other.Catalog == catalog)) return;
+
+        // Era a última aba desta conexão.
+        catalog.Dispose();
+        if (!explorers.TryGetValue(catalog, out var explorer)) return;
+        explorers.Remove(catalog);
+        explorer.Dispose();
     }
 
     private void OnTabChanged(WorkTab tab)
     {
         tab.Number = FindNumber(tab);
-        if (tabs.Contains(tab)) RefreshTabs();
+        if (!tabs.Contains(tab)) return;
+        RefreshTabs();
+        if (tab == active) RefreshSide();
     }
 
     /// <summary>Menor número livre entre as abas com o mesmo título.</summary>

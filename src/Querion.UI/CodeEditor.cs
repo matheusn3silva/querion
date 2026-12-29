@@ -81,6 +81,13 @@ internal sealed class CodeEditor : Control
         AfterMove();
     }
 
+    /// <summary>Escreve no lugar da seleção, como se o usuário colasse.</summary>
+    public void Write(string text)
+    {
+        document.Insert(text);
+        AfterMove();
+    }
+
     public void GoToLine(int line)
     {
         document.MoveTo(new TextPosition(line - 1, 0), extend: false);

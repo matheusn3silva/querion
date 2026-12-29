@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Querion.Core.Execution;
 
 namespace Querion.Core.Sql;
@@ -14,6 +15,9 @@ internal enum ScriptMode
 
     /// <summary>Pode alterar dados: roda em transação e espera a confirmação.</summary>
     Transaction,
+
+    /// <summary>Vale na hora e não dá para desfazer: exige um aviso antes e roda sem transação.</summary>
+    Immediate,
 }
 
 /// <summary>Um comando que exige aviso antes de executar.</summary>
@@ -25,6 +29,18 @@ internal sealed class RiskyStatement(string command, string? table, int line)
 
     /// <summary>Linha do editor, contando de 1.</summary>
     public int Line { get; } = line;
+
+    /// <summary>Como "DROP TABLE dbo.Pedidos".</summary>
+    public string Text => Table is null ? Command : $"{Command} {Table}";
+}
+
+/// <summary>Código criado por um script, para conferir se o servidor achou erros nele.</summary>
+internal sealed class CreatedCode(CodeReference code, int? line)
+{
+    public CodeReference Code { get; } = code;
+
+    /// <summary>Linha do editor em que o servidor começa a contar, ou nulo se o código não está no script.</summary>
+    public int? Line { get; } = line;
 }
 
 /// <summary>
@@ -44,10 +60,16 @@ internal sealed class ScriptPlan
     private readonly HashSet<string> savePoints = new(StringComparer.Ordinal);
     private readonly HashSet<string> tables = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<RiskyStatement> withoutWhere = [];
+    private readonly List<RiskyStatement> structure = [];
+    private readonly List<RiskyStatement> permanent = [];
+    private readonly List<RiskyStatement> destructive = [];
+    private readonly List<CreatedCode> createdCode = [];
     private readonly List<string?> databases = [];
     private readonly HashSet<string> sessionSettings = new(StringComparer.Ordinal);
     private readonly SqlDialect dialect;
     private readonly int firstLine;
+    private RiskyStatement? firstOther;
+    private int changeCount;
     private bool wasAuthorized;
     private bool hidesRows;
     private long openTransactions;
@@ -85,6 +107,10 @@ internal sealed class ScriptPlan
 
             batches[i] = ShowingRowCount(batch, statements);
         }
+
+        if (permanent.Count == 0) return;
+        Mode = ScriptMode.Immediate;
+        Problem = FindMixture();
     }
 
     public IReadOnlyList<SqlBatch> Batches { get; }
@@ -97,6 +123,33 @@ internal sealed class ScriptPlan
     /// <summary>Cada UPDATE e DELETE que pode atingir a tabela inteira.</summary>
     public IReadOnlyList<RiskyStatement> WithoutWhere => withoutWhere;
 
+    /// <summary>Cada comando que vale na hora e não pode ser desfeito.</summary>
+    public IReadOnlyList<RiskyStatement> Permanent => permanent;
+
+    /// <summary>Cada comando que apaga uma tabela, uma coluna, um banco ou todas as linhas.</summary>
+    public IReadOnlyList<RiskyStatement> Destructive => destructive;
+
+    /// <summary>Código cujos erros o servidor só conta se alguém perguntar.</summary>
+    public IReadOnlyList<CreatedCode> CreatedCode => createdCode;
+
+    /// <summary>Cria, muda ou apaga tabelas, código, permissões ou bancos.</summary>
+    public bool ChangesStructure => structure.Count + permanent.Count > 0;
+
+    /// <summary>Cria, muda ou apaga um banco, um usuário ou algo do servidor, fora do banco da aba.</summary>
+    public bool ChangesServer { get; private set; }
+
+    /// <summary>
+    /// O que o usuário precisa escrever antes de apagar algo sem volta, ou nulo: o nome do que será apagado ou, se forem
+    /// vários, uma palavra.
+    /// </summary>
+    public string? WordToType =>
+        Mode != ScriptMode.Immediate || destructive.Count == 0 ? null
+        : destructive.Count == 1 && destructive[0].Table is { } name && !name.Contains(", ") ? name
+        : "apagar";
+
+    /// <summary>O servidor pode ter recusado este script só por causa da transação do programa.</summary>
+    public bool CanRunWithoutTransaction => Mode == ScriptMode.Transaction && structure.Count > 0 && firstOther is null;
+
     /// <summary>Primeiro comando cujo efeito não dá para prever, ou nulo.</summary>
     public RiskyStatement? Unpredictable { get; private set; }
 
@@ -107,7 +160,7 @@ internal sealed class ScriptPlan
     public bool MayCommitAlone => !IsPredictable && dialect.CodeCanCommit;
 
     /// <summary>A contagem do servidor inclui todas as linhas que o script altera.</summary>
-    public bool CountsEveryRow => IsPredictable && !hidesRows;
+    public bool CountsEveryRow => IsPredictable && !hidesRows && !ChangesStructure;
 
     /// <summary>Tem ROLLBACK da transação inteira.</summary>
     public bool RollsBack { get; private set; }
@@ -135,7 +188,8 @@ internal sealed class ScriptPlan
     public string? Table => tables.Count == 1 ? firstTable : null;
 
     /// <summary>Falso enquanto houver um aviso que o usuário ainda não aceitou.</summary>
-    public bool IsAuthorized => wasAuthorized || (withoutWhere.Count == 0 && IsPredictable);
+    public bool IsAuthorized =>
+        wasAuthorized || (withoutWhere.Count == 0 && destructive.Count == 0 && permanent.Count == 0 && IsPredictable);
 
     /// <summary>O usuário leu o aviso e quer executar mesmo assim.</summary>
     public void Authorize() => wasAuthorized = true;
@@ -151,6 +205,32 @@ internal sealed class ScriptPlan
         Authorize();
     }
 
+    /// <summary>
+    /// O servidor não aceita estes comandos em uma transação. Eles passam a valer na hora, e o usuário precisa autorizar de novo.
+    /// </summary>
+    public void TreatAsPermanent()
+    {
+        if (!CanRunWithoutTransaction) throw new InvalidOperationException("Este script precisa da transação.");
+        permanent.AddRange(structure);
+        structure.Clear();
+        Mode = ScriptMode.Immediate;
+        wasAuthorized = false;
+    }
+
+    /// <summary>"CREATE TABLE dbo.Pedidos e mais 2 comandos", ou nulo quando o script não muda a estrutura.</summary>
+    public string? DescribeStructure()
+    {
+        if (!ChangesStructure) return null;
+        var text = (permanent.Count > 0 ? permanent : structure)[0].Text;
+        var others = changeCount - 1;
+        return others switch
+        {
+            0 => text,
+            1 => text + " e mais 1 comando",
+            _ => $"{text} e mais {others} comandos",
+        };
+    }
+
     /// <summary>Onde o script altera dados, como em "Vendas" ou "Vendas e Financeiro".</summary>
     /// <param name="current">Banco da aba antes da execução.</param>
     public string DescribeDatabases(string current)
@@ -159,6 +239,19 @@ internal sealed class ScriptPlan
         var text = names[0];
         for (var i = 1; i < names.Count; i++) text += (i == names.Count - 1 ? " e " : ", ") + names[i];
         return mayUseOtherDatabase ? text + " ou outro que o script escolher" : text;
+    }
+
+    /// <summary>
+    /// O lote que começa nesta linha do editor cria ou muda o código com esse nome. Se não, a linha de um erro nele é de um
+    /// texto que está só no servidor.
+    /// </summary>
+    public bool Defines(string codeName, int firstLineOfBatch)
+    {
+        var next = Batches.Select(LineOf).Where(line => line > firstLineOfBatch).DefaultIfEmpty(int.MaxValue).Min();
+        return structure.Any(s => s.Line >= firstLineOfBatch && s.Line < next && s.Table is { } name && (EndsWith(name, codeName) || EndsWith(codeName, name)));
+
+        static bool EndsWith(string text, string name) =>
+            text.Equals(name, StringComparison.OrdinalIgnoreCase) || text.EndsWith("." + name, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Linha do editor em que o lote começa.</summary>
@@ -175,6 +268,22 @@ internal sealed class ScriptPlan
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Um comando sem volta não pode rodar junto com os que esperam a confirmação: um dos dois perderia a proteção que tem.
+    /// </summary>
+    private QueryNote? FindMixture()
+    {
+        var other = firstOther;
+        if (structure.Count > 0 && (other is null || structure[0].Line < other.Line)) other = structure[0];
+        if (other is null) return null;
+        var command = permanent[0];
+        return new QueryNote(
+            $"{command.Command} não pode ir junto com {other.Command}",
+            $"O servidor não consegue desfazer {command.Command}, e o outro comando espera a sua confirmação. Selecione e execute uma parte "
+                + "de cada vez. Nada deste script foi executado.",
+            line: Math.Max(command.Line, other.Line));
     }
 
     /// <summary>Em uma repetição, não dá para contar quantas vezes um COMMIT vai rodar.</summary>
@@ -289,6 +398,7 @@ internal sealed class ScriptPlan
 
     private void Register(SqlBatch batch, SqlStatement statement, bool hasSelectBefore)
     {
+        var isControlFlow = statement.Kind == SqlStatementKind.Unknown && ControlFlow.Contains(statement.Command.ToUpperInvariant());
         switch (statement.Kind)
         {
             case SqlStatementKind.Select:
@@ -317,11 +427,39 @@ internal sealed class ScriptPlan
             case SqlStatementKind.Unknown:
                 Unpredictable ??= new RiskyStatement(statement.Command, null, LineOf(batch, statement));
                 if (statement.Kind == SqlStatementKind.Unknown) maySkipCommands = true;
-                if (!ControlFlow.Contains(statement.Command.ToUpperInvariant())) AddDatabase(databaseInUse);
+                if (!isControlFlow) AddDatabase(databaseInUse);
+                break;
+            case SqlStatementKind.Structure:
+            case SqlStatementKind.Permanent:
+                RegisterStructure(batch, statement);
                 break;
         }
 
         Mode = ScriptMode.Transaction;
+        if (isControlFlow) return;
+        if (statement.Kind != SqlStatementKind.Transaction) changeCount++;
+        if (statement.Kind is not (SqlStatementKind.Structure or SqlStatementKind.Permanent))
+        {
+            firstOther ??= new RiskyStatement(statement.Command, null, LineOf(batch, statement));
+        }
+    }
+
+    private void RegisterStructure(SqlBatch batch, SqlStatement statement)
+    {
+        var described = new RiskyStatement(statement.Command, statement.Name, LineOf(batch, statement));
+        (statement.Kind == SqlStatementKind.Permanent ? permanent : structure).Add(described);
+        if (statement.Destroys) destructive.Add(described);
+        if (statement.IsTemporary)
+        {
+            // Se a conexão cair, o mesmo nome pode passar a ser o de uma tabela de verdade.
+            UsesTemporary = true;
+            sessionSettings.Add(statement.Command);
+        }
+
+        if (statement.IsServerWide) ChangesServer = true;
+        else AddDatabase(statement.Database ?? databaseInUse);
+        if (statement.Code is not { } code) return;
+        createdCode.Add(new CreatedCode(code, code.Position < 0 ? null : LineOf(batch) + BatchSplitter.LineAt(batch.Text, code.Position) - 1));
     }
 
     private void RegisterUse(SqlBatch batch, string? name, bool hasSelectBefore)

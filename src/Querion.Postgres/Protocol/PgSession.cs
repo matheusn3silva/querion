@@ -6,6 +6,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Querion.Core.Sql;
+using Querion.Postgres.Sql;
 
 namespace Querion.Postgres.Protocol;
 
@@ -20,6 +22,9 @@ internal enum PgGuard
 
     /// <summary>Só ler, dentro da transação que espera a confirmação. O que o comando fizer é desfeito em seguida.</summary>
     Check,
+
+    /// <summary>Sem transação: o comando vale na hora. Só para o que o usuário autorizou sabendo que não tem volta.</summary>
+    Immediate,
 }
 
 /// <summary>Uma sessão no servidor: login, envio de comandos, cancelamento e situação da transação.</summary>
@@ -54,6 +59,9 @@ internal sealed class PgSession : IDisposable
     /// servidor desde a versão 9.1, mas ele e o usuário podem mudar.
     /// </summary>
     private bool hasStandardTexts = true;
+
+    /// <summary>Proteção usada no último comando do usuário.</summary>
+    private PgGuard applied;
 
     private PgSession(PgSocket socket, PgOptions options, Action<string> onMessage)
     {
@@ -165,7 +173,10 @@ internal sealed class PgSession : IDisposable
         await WaitUntilFreeAsync().ConfigureAwait(false);
         string[] before = [];
         string[] after = [];
-        switch (Guard)
+
+        // Entre os comandos sem volta pode haver um SELECT. Ele continua sem poder alterar nada.
+        applied = Guard == PgGuard.Immediate && !ChangesStructure(sql) ? PgGuard.ReadOnly : Guard;
+        switch (applied)
         {
             case PgGuard.ReadOnly when status == Idle:
                 before = ["BEGIN READ ONLY"];
@@ -176,13 +187,15 @@ internal sealed class PgSession : IDisposable
                 after = ["ROLLBACK TO SAVEPOINT querion_confere", "RELEASE SAVEPOINT querion_confere"];
                 break;
             case PgGuard.Change when status == InTransaction:
+            case PgGuard.Immediate when status == Idle:
                 break;
             default:
                 lock (gate) isBusy = false;
                 throw new InvalidOperationException("A transação não está na situação esperada. O comando não foi enviado.");
         }
 
-        if (!hasStandardTexts) before = [.. before, "SET LOCAL standard_conforming_strings = on"];
+        // Fora de uma transação, o servidor aceitaria só um comando por envio. Ver UseStandardTextsAsync.
+        if (!hasStandardTexts && applied != PgGuard.Immediate) before = [.. before, "SET LOCAL standard_conforming_strings = on"];
         try
         {
             foreach (var command in before) Write(command, isUserCommand: false);
@@ -221,9 +234,13 @@ internal sealed class PgSession : IDisposable
     /// <summary>Depois de um comando do usuário, encerra a transação de leitura ou volta ao ponto salvo.</summary>
     public async Task RestoreAsync(bool hasFailed)
     {
-        if (Guard == PgGuard.ReadOnly && status != Idle) await ExecuteAsync("ROLLBACK").ConfigureAwait(false);
-        if (Guard == PgGuard.Check && hasFailed) await ExecuteAsync(UndoCheck).ConfigureAwait(false);
+        if (applied == PgGuard.ReadOnly && status != Idle) await ExecuteAsync("ROLLBACK").ConfigureAwait(false);
+        if (applied == PgGuard.Check && hasFailed) await ExecuteAsync(UndoCheck).ConfigureAwait(false);
     }
+
+    /// <summary>Garante a barra invertida como caractere comum antes de um comando que não aceita transação.</summary>
+    public Task UseStandardTextsAsync(CancellationToken token) =>
+        hasStandardTexts ? Task.CompletedTask : ExecuteAsync("SET standard_conforming_strings = on", token);
 
     /// <summary>O usuário rodou um comando que troca de transação. O classificador recusa todos, então é um engano dele.</summary>
     public void NoticeTransactionCommand() => TransactionNumber++;
@@ -313,6 +330,16 @@ internal sealed class PgSession : IDisposable
         Stream.Begin('B').Write("").Write("").WriteShort(0).WriteShort(0).WriteShort(0).End();
         if (isUserCommand) Stream.Begin('D').Write([(byte)'P']).Write("").End();
         Stream.Begin('E').Write("").Write(0).End();
+    }
+
+    private static bool ChangesStructure(string sql)
+    {
+        foreach (var statement in PostgresClassifier.Classify(sql))
+        {
+            if (statement.Kind is not (SqlStatementKind.Structure or SqlStatementKind.Permanent)) return false;
+        }
+
+        return true;
     }
 
     private void SetStatus(char value)

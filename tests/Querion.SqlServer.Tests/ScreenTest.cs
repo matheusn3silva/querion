@@ -19,7 +19,7 @@ using Querion.UI;
 namespace Querion.Tests.Screens;
 
 /// <summary>Abre a janela de verdade e usa os controles como o usuário usaria.</summary>
-internal sealed class ScreenTest(MainForm form, ConnectionStore store, string product)
+internal sealed class ScreenTest(MainForm form, ConnectionStore store, string product, string folder)
 {
     public static void Run(IDatabaseProvider provider, Func<ScreenTest, Task> test, float zoom = 1)
     {
@@ -34,17 +34,21 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
 
             // As conexões salvas do teste ficam longe das de quem roda os testes.
             var store = new ConnectionStore(Path.Combine(folder, "conexoes.json"));
-            using var form = new MainForm(provider, store, new DpapiPasswordProtector());
+            using var form = new MainForm(
+                provider, store, new DpapiPasswordProtector(), new Preferences(Path.Combine(folder, "preferencias.json")));
             form.Shown += async (_, _) =>
             {
                 try
                 {
-                    await test(new ScreenTest(form, store, provider.Product.Name));
+                    await test(new ScreenTest(form, store, provider.Product.Name, folder));
                     finished = true;
                 }
                 catch (Exception error)
                 {
+                    // Fechar a janela perguntaria sobre a alteração pendente, e o motivo da falha não apareceria.
                     failure = error;
+                    Application.ExitThread();
+                    return;
                 }
 
                 form.Close();
@@ -70,6 +74,9 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
 
     public ConnectionStore Store { get; } = store;
 
+    /// <summary>Pasta do teste, no lugar da pasta do usuário.</summary>
+    public string UserFolder { get; } = folder;
+
     /// <summary>Aba que está na frente. As buscas valem só para ela.</summary>
     public WorkTab Tab => All<WorkTab>(form).Single(tab => tab.Visible);
 
@@ -94,8 +101,40 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
 
     public Button Button(string text) => All<Button>(Tab).Single(b => (b.AccessibleName ?? b.Text) == text);
 
+    /// <summary>O botão está à vista.</summary>
+    public bool HasButton(string text) => All<Button>(Tab).Any(b => b.Visible && (b.AccessibleName ?? b.Text) == text);
+
     public T Find<T>(string name)
         where T : Control => All<T>(Tab).Single(c => (c.AccessibleName ?? c.Text) == name);
+
+    /// <summary>Procura na janela toda, e não só na aba.</summary>
+    public T FindInWindow<T>(string name)
+        where T : Control => FindIn<T>(form, name);
+
+    public static T FindIn<T>(Control root, string name)
+        where T : Control => All<T>(root).Single(c => (c.AccessibleName ?? c.Text) == name);
+
+    public bool IsShown<T>()
+        where T : Control => All<T>(form).Any(c => c.Visible);
+
+    /// <summary>Item da árvore, pelos nomes desde a raiz, separados por barra.</summary>
+    public TreeNode? Node(string path)
+    {
+        TreeNode? node = null;
+        var nodes = All<TreeView>(form).Single(tree => tree.Visible).Nodes;
+        foreach (var name in path.Split('/'))
+        {
+            node = nodes.Cast<TreeNode>().FirstOrDefault(n => n.Text.Split(["  "], StringSplitOptions.None)[0] == name);
+            if (node is null) return null;
+            nodes = node.Nodes;
+        }
+
+        return node;
+    }
+
+    /// <summary>Janela pequena que pede algo ao usuário, ou nulo.</summary>
+    public static T? Window<T>()
+        where T : Form => Application.OpenForms.OfType<T>().SingleOrDefault();
 
     /// <summary>Há um controle deste tipo à vista.</summary>
     public bool Has<T>()
@@ -112,11 +151,13 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
     }
 
     /// <summary>Aperta teclas como o Windows entregaria à janela, sem depender de ela estar na frente.</summary>
-    public void Press(Keys keys)
+    public void Press(Keys keys) => Press(Focused ?? form, keys);
+
+    public static void Press(Control control, Keys keys)
     {
-        var message = Message.Create(form.Handle, 0x0100, new IntPtr((int)(keys & Keys.KeyCode)), IntPtr.Zero);
+        var message = Message.Create(control.Handle, 0x0100, new IntPtr((int)(keys & Keys.KeyCode)), IntPtr.Zero);
         var processCommand = typeof(Control).GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        processCommand.Invoke(Focused ?? form, [message, keys]);
+        processCommand.Invoke(control, [message, keys]);
     }
 
     public void Type(string text)
@@ -186,8 +227,10 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
         await WaitAsync(() => Button("Executar").Enabled);
     }
 
-    public static async Task WaitAsync(Func<bool> condition, int seconds = 45)
+    /// <param name="seconds">Prazo, ou zero para o padrão. As máquinas do GitHub às vezes são lentas.</param>
+    public static async Task WaitAsync(Func<bool> condition, int seconds = 0)
     {
+        if (seconds == 0) seconds = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" ? 45 : 15;
         var clock = Stopwatch.StartNew();
         while (!condition())
         {
@@ -207,6 +250,19 @@ internal sealed class ScreenTest(MainForm form, ConnectionStore store, string pr
         Directory.CreateDirectory(folder);
         using var image = new Bitmap(window.Width, window.Height);
         window.DrawToBitmap(image, new Rectangle(Point.Empty, window.Size));
+        image.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
+    }
+
+    /// <summary>Guarda uma imagem de um menu aberto.</summary>
+    public async Task CaptureMenuAsync(string name, ContextMenuStrip menu)
+    {
+        var folder = Environment.GetEnvironmentVariable("QUERION_CAPTURAS");
+        if (string.IsNullOrEmpty(folder)) return;
+
+        await Task.Delay(200);
+        Directory.CreateDirectory(folder);
+        using var image = new Bitmap(menu.Width, menu.Height);
+        menu.DrawToBitmap(image, new Rectangle(Point.Empty, menu.Size));
         image.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
     }
 
