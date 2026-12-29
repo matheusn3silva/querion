@@ -72,7 +72,7 @@ public sealed class StructureDbTests : OracleTest
         var templates = folders.Append(table).Concat(catalog.Catalog.ListFolders(table)!)
             .Where(folder => folder.Kind != CatalogKind.Triggers).SelectMany(catalog.Catalog.ListTemplates).ToList();
         Assert.IsGreaterThanOrEqualTo(8, templates.Count);
-        foreach (var template in templates.GroupBy(t => t.Text).Select(g => g.First())) await ExecuteAsync(session, template.Text);
+        foreach (var template in templates.GroupBy(t => t.Text).Select(g => g.First())) await ExecuteAsync(session, template.Text.Replace("(COLUNA)", "(NOME)"));
         Assert.AreEqual("0", TestServer.Read($"SELECT COUNT(*) FROM all_objects WHERE owner = '{Schema}' AND status = 'INVALID'"));
         Assert.AreEqual("2", TestServer.Read($"SELECT COUNT(*) FROM all_objects WHERE owner = '{Schema}' AND object_name = 'NOVO_PACKAGE'"));
     }
@@ -98,6 +98,7 @@ public sealed class StructureDbTests : OracleTest
     [TestMethod]
     [DataRow("CREATE TABLE clientes (id NUMBER)", "Já existe um item com esse nome")]
     [DataRow("DROP TABLE clientes", "Outra tabela depende desta")]
+    [DataRow("CREATE INDEX ix ON clientes (id)", "Já existe um índice para essas colunas")]
     [DataRow("DROP PROCEDURE nao_existe", "Não existe um item com esse nome")]
     [DataRow("ALTER TABLE itens ADD (valor NUMBER)", "A coluna já existe")]
     [DataRow("ALTER TABLE itens ADD (nota NUMBER NOT NULL)", "A coluna nova precisa aceitar vazio ou ter um valor padrão")]

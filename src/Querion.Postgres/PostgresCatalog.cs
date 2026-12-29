@@ -28,7 +28,7 @@ internal sealed class PostgresCatalog : DatabaseCatalog
             );
             """,
         CatalogKind.Column => $"ALTER TABLE {table} ADD COLUMN nova_coluna varchar(100);",
-        CatalogKind.Index => $"CREATE INDEX novo_indice ON {table} (id);",
+        CatalogKind.Index => $"CREATE INDEX novo_indice ON {table} (coluna);",
         CatalogKind.Sequence => "CREATE SEQUENCE nova_sequence;",
         CatalogKind.View =>
             """

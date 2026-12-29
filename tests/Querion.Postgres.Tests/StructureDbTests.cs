@@ -21,7 +21,7 @@ public sealed class StructureDbTests
     /// <summary>Tudo o que o banco tem: tabelas, colunas, código, regras, índices e triggers.</summary>
     private const string Everything = """
         SELECT concat_ws(E'\n',
-            (SELECT string_agg(c.relname || c.relkind || a.attname || format_type(a.atttypid, a.atttypmod) || a.attnotnull, ',' ORDER BY c.relname, a.attnum)
+            (SELECT string_agg(c.relname || c.relkind::text || a.attname || format_type(a.atttypid, a.atttypmod) || a.attnotnull, ',' ORDER BY c.relname, a.attnum)
                 FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid WHERE c.relnamespace NOT IN (SELECT oid FROM pg_namespace WHERE nspname ~ '^(pg_|information)') AND NOT a.attisdropped),
             (SELECT string_agg(p.proname || p.prosrc, ',' ORDER BY p.proname, p.prosrc) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace),
             (SELECT string_agg(pg_get_viewdef(c.oid), ',') FROM pg_class c WHERE c.relkind = 'v' AND c.relnamespace = 'public'::regnamespace),
@@ -125,7 +125,7 @@ public sealed class StructureDbTests
         foreach (var template in templates.GroupBy(t => t.Text).Select(g => g.First()))
         {
             if (version < 110000 && template.Text.Contains(" PROCEDURE nova")) continue;
-            var run = await TestServer.RunAsync(session, template.Text);
+            var run = await TestServer.RunAsync(session, template.Text.Replace("(coluna)", "(nome)"));
             Assert.IsNotNull(session.Pending, $"{template.Title}: {run.Note?.Original}");
             await session.ConfirmAsync();
         }
@@ -136,7 +136,7 @@ public sealed class StructureDbTests
         var trigger = (await catalog.ListAsync(tableFolders.Single(f => f.Kind == CatalogKind.TableTriggers))).Single();
         var code = (await catalog.ReadCodeAsync(trigger))!;
         StringAssert.Contains(code, "CREATE OR REPLACE FUNCTION public.novo_trigger_codigo()");
-        StringAssert.Contains(code, "DROP TRIGGER IF EXISTS novo_trigger ON public.clientes;");
+        StringAssert.Contains(code, "DROP TRIGGER IF EXISTS novo_trigger ON clientes;");
         await TestServer.RunAsync(session, code);
         Assert.AreEqual(ChangeResult.Saved, (await session.ConfirmAsync()).Result);
         Assert.AreEqual(before, await ReadAsync(Everything));
@@ -229,6 +229,10 @@ public sealed class StructureDbTests
         Assert.IsNotNull(session.Pending);
         await session.UndoAsync();
         Assert.AreEqual("10", await ReadAsync("SELECT valor FROM itens"));
+
+        // E uma alteração desfeita não deixa a aba presa em uma transação.
+        run = await TestServer.RunAsync(session, "VACUUM itens");
+        Assert.AreEqual(QueryOutcome.Completed, run.Outcome, run.Note?.Original);
     }
 
     private static Task<string?> ReadAsync(string sql) => TestServer.ReadAsync(sql, Database);

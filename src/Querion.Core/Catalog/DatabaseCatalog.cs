@@ -125,7 +125,10 @@ internal abstract class DatabaseCatalog
         }
     }
 
-    /// <summary>Um CREATE de exemplo, que funciona como está, ou nulo se não faz sentido neste banco.</summary>
+    /// <summary>
+    /// Um CREATE de exemplo, que funciona como está, ou nulo se não faz sentido neste banco. Só o índice precisa de uma troca:
+    /// a palavra COLUNA pelo nome de uma coluna da tabela.
+    /// </summary>
     /// <param name="database">Banco ou, no Oracle, esquema.</param>
     /// <param name="table">Nome da tabela escolhida, já com aspas se precisar, ou nulo.</param>
     protected abstract string? WriteTemplate(CatalogKind kind, string database, string? table);

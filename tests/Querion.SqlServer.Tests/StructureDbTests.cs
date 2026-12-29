@@ -116,7 +116,7 @@ public sealed class StructureDbTests
         Assert.IsGreaterThanOrEqualTo(7, templates.Count);
         foreach (var template in templates.GroupBy(t => t.Text).Select(g => g.First()))
         {
-            var run = await RunAsync(session, template.Text);
+            var run = await RunAsync(session, template.Text.Replace("Coluna)", "Nome)"));
             Assert.IsNotNull(session.Pending, $"{template.Title}: {run.Note?.Original}");
             await session.ConfirmAsync();
         }
@@ -200,6 +200,10 @@ public sealed class StructureDbTests
         Assert.IsNotNull(session.Pending);
         await session.UndoAsync();
         Assert.AreEqual("10", Read("SELECT CAST(Valor AS varchar(9)) FROM dbo.Itens"));
+
+        // E uma alteração desfeita não deixa a aba presa em uma transação.
+        run = await RunAsync(session, $"ALTER DATABASE [{Database}] SET RECOVERY FULL");
+        Assert.AreEqual(QueryOutcome.Completed, run.Outcome, run.Note?.Original);
     }
 
     private static string Rows() => Read("SELECT CONCAT((SELECT COUNT(*) FROM dbo.Clientes), '/', (SELECT SUM(row_count) FROM sys.dm_db_partition_stats WHERE index_id < 2 AND OBJECT_SCHEMA_NAME(object_id) = 'dbo'))");

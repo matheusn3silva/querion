@@ -57,7 +57,7 @@ internal sealed class SqlServerCatalog : DatabaseCatalog
             )
             """,
         CatalogKind.Column => $"ALTER TABLE {table} ADD NovaColuna varchar(100) NULL",
-        CatalogKind.Index => $"CREATE INDEX IX_NovoIndice ON {table} (Id)",
+        CatalogKind.Index => $"CREATE INDEX IX_NovoIndice ON {table} (Coluna)",
         CatalogKind.View =>
             """
             CREATE VIEW dbo.NovaView

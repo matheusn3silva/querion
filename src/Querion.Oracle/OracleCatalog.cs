@@ -65,7 +65,7 @@ internal sealed class OracleCatalog : DatabaseCatalog
                 );
                 """,
             CatalogKind.Column => $"ALTER TABLE {table} ADD (NOVA_COLUNA VARCHAR2(100));",
-            CatalogKind.Index => $"CREATE INDEX {schema}.NOVO_INDICE ON {table} (ID);",
+            CatalogKind.Index => $"CREATE INDEX {schema}.NOVO_INDICE ON {table} (COLUNA);",
             CatalogKind.Sequence => $"CREATE SEQUENCE {schema}.NOVA_SEQUENCE;",
             CatalogKind.View =>
                 $"""

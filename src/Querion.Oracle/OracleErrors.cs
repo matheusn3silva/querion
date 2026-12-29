@@ -151,6 +151,7 @@ internal static class OracleErrors
             955 or 1920 or 1921 => new(
                 "Já existe um item com esse nome",
                 "Para trocar uma procedure, função, trigger ou view, use CREATE OR REPLACE. Para uma tabela, use ALTER TABLE."),
+            1408 => new("Já existe um índice para essas colunas", "O Oracle não aceita dois iguais. Uma chave primária ou única já cria o dela."),
             1430 => new("A coluna já existe", "Escolha outro nome ou use ALTER TABLE ... MODIFY."),
             1418 or 1432 or 1434 or 1918 or 1919 or 2289 or 2443 or 4043 or 4080 => new("Não existe um item com esse nome", "Confira o nome e o esquema."),
             959 => new("Esse espaço (tablespace) não existe", "Confira o nome."),
