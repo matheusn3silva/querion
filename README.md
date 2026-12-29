@@ -1,6 +1,6 @@
 # 🗄️ Querion
 
-> Cliente SQL portátil para Windows: um único `.exe`, sem instalação, para consultar e corrigir dados em SQL Server, PostgreSQL e Oracle, com confirmação antes de gravar.
+> Cliente SQL portátil para Windows: um único `.exe`, sem instalação, para consultar e alterar dados e tabelas em SQL Server, PostgreSQL e Oracle, com confirmação antes de gravar.
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20%7C%20Server%202016%2B-0078D4)
 ![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.6.2%2B-512BD4?logo=dotnet&logoColor=white)
@@ -18,9 +18,9 @@ Cada banco tem o próprio programa. Baixe o `.exe` do banco que você usa e abra
 
 | Banco | Versão | Baixar | Novidades |
 | --- | --- | --- | --- |
-| **SQL Server** | 1.1.1 | 👉 **[Querion-SqlServer.exe](https://github.com/matheusn3silva/querion/releases/latest/download/Querion-SqlServer.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/latest) |
-| **PostgreSQL** | 1.0.0 | 👉 **[Querion-PostgreSQL.exe](https://github.com/matheusn3silva/querion/releases/download/postgres-v1.0.0/Querion-PostgreSQL.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/tag/postgres-v1.0.0) |
-| **Oracle** | 1.1.0 | 👉 **[Querion-Oracle.exe](https://github.com/matheusn3silva/querion/releases/download/oracle-v1.1.0/Querion-Oracle.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/tag/oracle-v1.1.0) |
+| **SQL Server** | 1.2.0 | 👉 **[Querion-SqlServer.exe](https://github.com/matheusn3silva/querion/releases/latest/download/Querion-SqlServer.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/latest) |
+| **PostgreSQL** | 1.1.0 | 👉 **[Querion-PostgreSQL.exe](https://github.com/matheusn3silva/querion/releases/download/postgres-v1.1.0/Querion-PostgreSQL.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/tag/postgres-v1.1.0) |
+| **Oracle** | 1.2.0 | 👉 **[Querion-Oracle.exe](https://github.com/matheusn3silva/querion/releases/download/oracle-v1.2.0/Querion-Oracle.exe)** | [Ver a versão](https://github.com/matheusn3silva/querion/releases/tag/oracle-v1.2.0) |
 
 As versões anteriores estão na [página de versões](https://github.com/matheusn3silva/querion/releases).
 
@@ -38,12 +38,14 @@ O **Querion** nasceu para quem precisa fazer uma consulta ou corrigir um dado em
 
 - ⚡ Abre rápido, sem instalar nada e sem pedir administrador
 - 🔎 Consulta em várias abas, cada uma com a própria conexão
-- ✅ Mostra quantas linhas mudaram e só grava depois que você confirma
+- ✅ Mostra o que mudou e só grava depois que você confirma
+- 🌳 Mostra tabelas, colunas, procedures e triggers em uma árvore
+- 🧱 Cria e altera tabelas, procedures, triggers e bancos por comando
 - 🔒 Só se comunica com o banco que você indicar: não coleta dados e não se atualiza sozinho
 
-Ele não é um administrador de banco: comandos que mudam a estrutura, como `DROP`, `ALTER` e `TRUNCATE`, são bloqueados.
+Ele não tem janelas de administração, como as do SSMS para montar tabelas ou fazer backup: isso é feito por comando.
 
-> ⚠️ **Atenção:** depois de confirmada, uma alteração não tem volta. Uma procedure no SQL Server, ou um bloco no Oracle que monta o `COMMIT` dentro de um texto, também pode gravar antes da sua confirmação; o Querion avisa antes de executar. Use um usuário com permissões controladas e confira o servidor antes de confirmar.
+> ⚠️ **Atenção:** depois de confirmada, uma alteração não tem volta. Alguns comandos nem passam pela confirmação, porque o servidor não consegue desfazer: apagar ou restaurar um banco e, no Oracle, tudo que muda a estrutura. Nesses, o Querion avisa antes. Uma procedure no SQL Server, ou um bloco no Oracle que monta o `COMMIT` dentro de um texto, também pode gravar antes da sua confirmação; o Querion avisa antes de executar. Use um usuário com permissões controladas e confira o servidor antes de confirmar.
 
 ---
 
@@ -54,7 +56,10 @@ Ele não é um administrador de banco: comandos que mudam a estrutura, como `DRO
 | **Conexão** | SQL Server, com usuário do Windows ou do SQL Server; PostgreSQL e Oracle, com usuário e senha |
 | **Consulta** | Várias abas, limite de linhas e cancelamento a qualquer momento, sem travar a tela |
 | **Alteração** | Mostra quantas linhas mudaram antes de gravar; sem resposta em 2 minutos, desfaz sozinho |
-| **Segurança** | Aviso antes de um `UPDATE` ou `DELETE` sem `WHERE` e bloqueio de comandos que mudam a estrutura |
+| **Estrutura** | Criar, alterar e apagar tabelas, views, procedures, functions, triggers, índices e bancos |
+| **Segurança** | Aviso antes de um `UPDATE` ou `DELETE` sem `WHERE` e antes de apagar uma tabela. No que não tem volta e apaga dados, é preciso escrever o nome |
+| **Árvore de tabelas** | Tabelas, colunas, chaves, índices, views, procedures, functions e triggers, com o código pronto para alterar |
+| **Scripts salvos** | Os comandos que você mais usa, em uma lista ou em uma tecla |
 | **Erros** | Explicação em português, com a linha do erro e a mensagem original do banco |
 | **Resultados** | Copiar células, com ou sem cabeçalho, e exportar para CSV |
 | **Conexões salvas** | Uma cor para cada conexão, para não confundir um servidor com outro |
@@ -68,6 +73,12 @@ Ele não é um administrador de banco: comandos que mudam a estrutura, como `DRO
 | `Ctrl+T` | Nova aba com a mesma conexão |
 | `Ctrl+Shift+T` | Nova aba com outra conexão |
 | `Ctrl+W` | Fecha a aba |
+| `F8` | Mostra ou esconde as tabelas |
+| `F9` | Mostra ou esconde os scripts salvos |
+| `Ctrl+S` | Salva o script |
+| `Ctrl+E` | Exporta o resultado para CSV |
+
+O botão **Atalhos** troca essas teclas e liga uma tecla a um script salvo.
 
 ---
 
@@ -93,8 +104,9 @@ querion/
 │   ├── Querion.Core/        # Lógica sem tela e sem banco específico
 │   │   ├── Sql/             # Leitura e classificação dos comandos
 │   │   ├── Editing/         # Texto do editor, cursor e desfazer
+│   │   ├── Catalog/         # Árvore de tabelas
 │   │   ├── Execution/       # Execução, cancelamento, transação e CSV
-│   │   ├── Profiles/        # Conexões salvas
+│   │   ├── Profiles/        # Conexões, scripts e atalhos salvos
 │   │   └── Drivers/         # O que os drivers próprios têm em comum
 │   ├── Querion.UI/          # Janelas, abas, editor e grade
 │   ├── Querion.SqlServer/   # Gera Querion-SqlServer.exe
@@ -156,6 +168,8 @@ Salvar é opcional e só acontece depois que a conexão funciona. O arquivo fica
 
 > 🔒 **Segurança:** a senha só é guardada se você marcar essa opção. Ela fica protegida pela sua conta do Windows e não abre em outro computador nem com outro usuário.
 
+Os scripts salvos são arquivos `.sql` comuns, na mesma pasta ou em outra que você escolher.
+
 ---
 
 ## 🛠️ Tecnologias utilizadas
@@ -179,6 +193,8 @@ Salvar é opcional e só acontece depois que a conexão funciona. O arquivo fica
 - [x] Querion para Oracle
 - [x] Alteração de dados com confirmação
 - [x] Várias abas e conexões salvas
+- [x] Árvore de tabelas, scripts salvos e atalhos configuráveis
+- [x] Criação e alteração de tabelas, procedures, triggers e bancos
 - [x] Exportação para CSV
 
 ---
