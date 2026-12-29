@@ -11,4 +11,5 @@ O arquivo ainda não tem assinatura digital, então o Windows pode avisar que o 
 
 **Limites desta versão**
 - Não conecta com o usuário SYS nem em servidor que exige um certificado (wallet) em cada computador.
+- Não conecta em servidor configurado para aceitar só o formato mais novo da criptografia da Oracle.
 - Um bloco `BEGIN ... END` que monta um `COMMIT` dentro de um texto pode gravar antes da sua confirmação. O programa avisa antes de executar um bloco.
