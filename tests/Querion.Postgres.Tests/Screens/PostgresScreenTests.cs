@@ -89,7 +89,7 @@ public sealed class PostgresScreenTests
                 screen.Button("Executar com confirmação").PerformClick();
                 await ScreenTest.WaitAsync(() => screen.Band.Visible);
                 await screen.CaptureAsync(Name("pg-6-select-com-confirmacao", zoom));
-                Assert.IsFalse(screen.Button("Executar com confirmação").Visible);
+                Assert.IsFalse(screen.HasButton("Executar com confirmação"));
                 screen.Button("Desfazer").PerformClick();
                 await ScreenTest.WaitAsync(() => !screen.Tab.IsPending && screen.Button("Executar").Enabled);
                 Assert.AreEqual("4", await CountPaidAsync());
